@@ -149,8 +149,10 @@ function initMenu(){
  applyTheme(loadTheme(),false)
  $('nav').innerHTML=`<div class=wordmark><img src="${brand}" alt=""><span>拾岗</span><small>vVERSION_TAG</small></div>
  <div class=navTop>
-  <button type="button" data-act="start">${icon('start')}<span>待沟通清单</span><span id=pendingBadge></span></button>
+  <button type="button" data-act="start">${icon('start')}<span id=queueTitle>BOSS 待沟通</span><span id=pendingBadge></span></button>
   <button type="button" data-act="appBack" id=appBackBtn class=appBackBtn disabled>${icon('back')}<span>返回上一页</span></button>
+  <small id=zlHint hidden style="color:var(--rail-ink);line-height:1.5"></small>
+  <button type="button" data-act="zlResume" style="display:none;background:var(--accent);color:white">已核对，继续本批</button>
   <button type="button" data-act="stop" style="display:none">${icon('stop')}<span>停止本批</span></button>
  </div>
  <div class=menu>
@@ -162,11 +164,11 @@ function initMenu(){
    ${row('user',pages[3],'3','<span id=profileDot class=navDot title="完善个人经历"></span>')}
    ${row('ai',pages[4],'4','<span id=aiDot class=navDot title="AI 模型状态"></span>')}
   </div>
-  <div class=navSep><span>BOSS 官网</span><button type="button" data-act="back" class=iconBtn title="返回上一页" aria-label="返回上一页">${icon('back')}</button></div>
+  <div class=navSep><span id=siteName>招聘官网</span><button type="button" data-act="back" class=iconBtn title="返回上一页" aria-label="返回上一页">${icon('back')}</button></div>
   <div class=navGroup>
    ${row('search','职位搜索','search')}
    ${row('save','收录当前列表','save')}
-   ${row('message','官网消息','messages')}
+   <button type="button" data-act="messages">${icon('message')}<span id=siteMsgLabel>BOSS 消息</span></button>
   </div>
   <div class=navSep><span>偏好设置</span></div>
   <div class=navGroup>
@@ -186,8 +188,8 @@ function initMenu(){
    <button type="button" data-act="exit" class="iconBtn cExit" title="退出当前登录" aria-label="退出登录">${icon('exit')}</button>
   </div>
   <div id=userAuthBar class=userAuthBar>
-   <button type="button" data-act="login">${icon('login')}<span>登录</span></button>
-   <button type="button" data-act="confirm" class=confirmBtn>${icon('confirm')}<span>确认账号</span></button>
+   <button type="button" data-act="login">${icon('login')}<span id=siteLoginLabel>BOSS 登录</span></button>
+   <button type="button" data-act="confirm" id=confirmAccBtn class=confirmBtn>${icon('confirm')}<span>确认账号</span></button>
   </div>
   <div id=authPrompt class=authPrompt hidden></div>
   <small id=runState aria-live=polite>仅在本机保存</small>
@@ -199,11 +201,11 @@ function initMenu(){
   if(a==='theme'){host('desk');dlg.close();pushNav(currentNavEntry());page=3;markPage(3);userCenterScreen('appearance');return}
   if(a==='exit'){showAuthPrompt('exit');return}
   if(a==='cancelAuth'){clearAuthPrompt();host('cancelBind');return}
-  if(a==='confirmBind'||a==='exitNow'){clearAuthPrompt();host(a);return}
+  if(a==='confirmBind'||a==='zlConfirmBind'||a==='exitNow'){clearAuthPrompt();host(a);return}
   if(/^[0-5]$/.test(a)||a==='start'){
    host('desk');dlg.close()
    if(a==='start'){render(6)}else render(+a)
-  }else if(a==='search'){host('desk');findBoss(true)}else host(a)
+  }else if(a==='login'){if(isZL()){host('desk');choosePlatform('zl',0);host('zlLogin')}else{host('desk');choosePlatform('boss',0);host('login')}}else if(a==='confirm'){host(isZL()?'zlConfirm':'confirm')}else if(a==='messages'){host(isZL()?'zlMessages':'messages')}else if(a==='search'){host('desk');findBoss(true)}else host(a)
  }
 }
 function clearAuthPrompt(){
@@ -215,11 +217,13 @@ function showAuthPrompt(mode,name='',saved=''){
  if(!box)return
  box.hidden=false
  if(mode==='bind'){
-  box.innerHTML=`<p>检测到官网账号 <b>${esc(name)}</b>，确认绑定本档案？（真实沟通仍需单独确认）</p><div class=authPromptBtns><button type="button" data-act="confirmBind" class=confirmBtn>确认绑定</button><button type="button" data-act="cancelAuth">取消</button></div>`
- }else if(mode==='mismatch'){
-  box.innerHTML=`<p>当前官网为 <b>${esc(name)}</b>，与已绑定账号 <b>${esc(saved)}</b> 不符。</p><div class=authPromptBtns><button type="button" data-act="switch" class=confirmBtn>切换档案</button><button type="button" data-act="cancelAuth">关闭</button></div>`
+  box.innerHTML=`<p>检测到 BOSS 账号 <b>${esc(name)}</b>，确认绑定本档案？（真实沟通仍需单独确认）</p><div class=authPromptBtns><button type="button" data-act="confirmBind" class=confirmBtn>确认绑定</button><button type="button" data-act="cancelAuth">取消</button></div>`
+ }else if(mode==='zlBind'){
+  box.innerHTML=`<p>检测到智联账号 <b>${esc(name)}</b>，确认绑定本档案？（真实投递仍需单独确认）</p><div class=authPromptBtns><button type="button" data-act="zlConfirmBind" class=confirmBtn>确认绑定</button><button type="button" data-act="cancelAuth">取消</button></div>`
+ }else if(mode==='mismatch'||mode==='zlMismatch'){
+  box.innerHTML=`<p>当前${mode==='zlMismatch'?'智联':'BOSS'}官网为 <b>${esc(name)}</b>，与已绑定账号 <b>${esc(saved)}</b> 不符。</p><div class=authPromptBtns><button type="button" data-act="switch" class=confirmBtn>切换档案</button><button type="button" data-act="cancelAuth">关闭</button></div>`
  }else if(mode==='exit'){
-  box.innerHTML=`<p>清除当前网页登录状态？（保留本地简历和记录）</p><div class=authPromptBtns><button type="button" data-act="exitNow" class=dangerConfirm>确认退出</button><button type="button" data-act="cancelAuth">取消</button></div>`
+  box.innerHTML=`<p>清除当前档案的 BOSS 和智联网页登录状态？（保留本地简历和记录）</p><div class=authPromptBtns><button type="button" data-act="exitNow" class=dangerConfirm>确认退出</button><button type="button" data-act="cancelAuth">取消</button></div>`
  }
 }
 function confirmAppExit(running=false){
@@ -230,23 +234,35 @@ function confirmAppExit(running=false){
  </div>`)
  $('#confirmQuitBtn').onclick=()=>{dlg.close();host('quitNow')}
 }
-function avatarMarkup(fallback){
- const url=typeof db==='object'&&typeof db?.avatar==='string'&&/^https:\/\//i.test(db.avatar)?db.avatar:''
+function avatarMarkup(fallback,source){
+ const key=(source||(typeof isZL==='function'&&isZL()?'zl':'boss'))==='zl'?'zlAvatar':'avatar'
+ const url=typeof db==='object'&&typeof db?.[key]==='string'&&/^https:\/\//i.test(db[key])?db[key]:''
  return url?`<span>${esc(fallback)}</span><img src="${esc(url)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`:esc(fallback)
 }
 function markPage(p){
  if(!$('#accountLabel'))initMenu()
- $('#badge').textContent=db.jobs.length||''
- const pendingCount=typeof pendingJobs==='function'?pendingJobs().length:0
+ $('#badge').textContent=currentJobs().length||''
+ $('#queueTitle').textContent=isZL()?'智联待投递':'BOSS 待沟通'
+ const pendingCount=isZL()?zlPending().length:pendingJobs().length
  const pb=$('#pendingBadge')
  if(pb){pb.textContent=pendingCount||'';pb.hidden=!pendingCount}
- $('#accountLabel').textContent=who||'未连接 BOSS'
+ $('#siteName').textContent=platformName()+' 官网'
+ const msgLabel=$('#siteMsgLabel')
+ if(msgLabel)msgLabel.textContent=isZL()?'智联投递 / 消息':'BOSS 消息'
+ const loginLabel=$('#siteLoginLabel')
+ if(loginLabel)loginLabel.textContent=isZL()?'智联登录':'BOSS 登录'
+ const confirmBtn=$('#confirmAccBtn')
+ if(confirmBtn)confirmBtn.hidden=false
+ const authBar=$('#userAuthBar')
+ if(authBar)authBar.classList.remove('single')
+ const activeWho=isZL()?zlWho:who
+ $('#accountLabel').textContent=activeWho||(isZL()?'未连接智联':'未连接 BOSS')
  const av=$('#userAvatar')
- if(av)av.innerHTML=avatarMarkup(who?Array.from(who.trim())[0]:'?')
+ if(av)av.innerHTML=avatarMarkup(activeWho?Array.from(activeWho.trim())[0]:'?',isZL()?'zl':'boss')
  const stateText=$('#authStateText')
- if(stateText)stateText.textContent=who?'已绑定 · 进入用户中心':'未授权 · 去用户中心'
+ if(stateText)stateText.textContent=activeWho?'已绑定 · 进入用户中心':'未授权 · 去用户中心'
  const card=$('#userCard')
- if(card)card.classList.toggle('connected',!!who)
+ if(card)card.classList.toggle('connected',!!activeWho)
  const aiDot=$('#aiDot')
  if(aiDot)aiDot.classList.toggle('ready',Boolean(typeof config==='object'&&config?.endpoint&&config?.model))
  const profileDot=$('#profileDot')
@@ -264,7 +280,7 @@ function welcome(){
  const statusLabel=who?'已连接 · '+esc(who):'未连接'
  dlg.innerHTML=`<div class=welcomeHead>
   <img alt="" src="${brand}">
-  <div><h2>连接 BOSS 直聘</h2><small>拾岗 vVERSION_TAG · 本机独立档案</small></div>
+  <div><h2>选择招聘平台</h2><small>拾岗 vVERSION_TAG · 本机独立档案</small></div>
   <span class="welcomePill${who?' ok':''}">${statusLabel}</span>
  </div>
  <div class=welcomeGrid>
@@ -272,14 +288,14 @@ function welcome(){
    <h3>权限与边界</h3>
    <ul>
     <li>${icon('save')}<div><b>仅本地收录</b><span>岗位、经历和沟通记录只保存在当前本机档案</span></div></li>
-    <li>${icon('confirm')}<div><b>逐批确认发送</b><span>打开名单不会联系任何人，点击最终确认后才逐家沟通</span></div></li>
-    <li>${icon('lock')}<div><b>不发附件简历</b><span>仅发送文本话术，不会自动上传或发送简历附件</span></div></li>
+    <li>${icon('confirm')}<div><b>BOSS 逐批确认发送</b><span>打开名单不会联系任何人，点击最终确认后才逐家沟通</span></div></li>
+    <li>${icon('lock')}<div><b>核对投递内容</b><span>BOSS 发话术，智联可能直接发送官网默认简历</span></div></li>
    </ul>
   </div>
   <div class=welcomeBox>
    <h3>使用流程</h3>
    <ol>
-    <li><em>1</em><div><b>登录并确认 BOSS 账号</b><span>在官网登录后点左下角「确认账号」</span></div></li>
+    <li><em>1</em><div><b>选择 BOSS 或智联招聘</b><span>两个平台均支持独立登录并绑定到当前档案</span></div></li>
     <li><em>2</em><div><b>在「用户中心」填个人经历</b><span>配置画像和项目经历，让 Agent 生成专属话术</span></div></li>
     <li><em>3</em><div><b>收录职位并确认投递</b><span>筛选匹配岗位后逐家核对发送</span></div></li>
    </ol>
@@ -287,14 +303,16 @@ function welcome(){
  </div>
  <div class=welcomeActions>
   <button id=authorize class=on>打开 BOSS 并登录　→</button>
+  <button id=openZL type=button>进入智联招聘工作台　→</button>
   <div class=welcomeSub>
    <button id=pickProfile type=button>切换 / 新建档案</button>
-   <button id=skip type=button>跳过，先进入用户中心</button>
+   <button id=skip type=button>继续上次的平台</button>
   </div>
   <small>第三方工具，未确认平台允许代发，请注意账号受限风险；随时可在左下角账号卡片中切换或退出。</small>
  </div>`
  dlg.onclose=()=>{dlg.className='';dlg.onclose=null}
- $('#authorize').onclick=()=>{dlg.close();host('login')}
+ $('#openZL').onclick=()=>{dlg.close();choosePlatform('zl',0)}
+ $('#authorize').onclick=()=>{dlg.close();choosePlatform('boss',0);host('login')}
  $('#pickProfile').onclick=()=>{dlg.close();host('switch')}
  $('#skip').onclick=()=>dlg.close()
  dlg.showModal()

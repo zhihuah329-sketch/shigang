@@ -5,7 +5,7 @@ const {JSDOM}=require(path.join(mods,'jsdom'))
 const read=p=>fs.readFileSync(p,'utf8')
 const base=read('template.html')
 const version=read('Studio.cs').match(/AssemblyVersion\("(\d+\.\d+\.\d+)\.\d+"\)/)[1]
-const ui=read('shell.js').replaceAll('VERSION_TAG',version).replace('BRAND_IMAGE',require('./brand.cjs'))+'\n'+read('files.js')+'\n'+read('roles.js')+'\n'+read('search.js').replace('CITY_DIRECTORY',read('city-source.json'))+'\n'+read('history.js')+'\n'+read('ui.js')+'\n'+read('coach.js')+'\n'+read('ai.js')+'\nwelcome()'
+const ui=read('shell.js').replaceAll('VERSION_TAG',version).replace('BRAND_IMAGE',require('./brand.cjs'))+'\n'+read('files.js')+'\n'+read('roles.js')+'\n'+read('search.js').replace('CITY_DIRECTORY',read('city-source.json')).replace('ZHAOPIN_CITIES',read('zhaopin-cities.json'))+'\n'+read('zl-batch.js')+'\n'+read('platforms.js')+'\n'+read('history.js')+'\n'+read('ui.js')+'\n'+read('coach.js')+'\n'+read('ai.js')+'\nwelcome()'
 let html=base.split('CORE_JS')[0]+ui+'</script></html>'
 html=html.replace('</style>',()=>read('theme.css')+read('shell.css')+read('coach.css')+'</style>').replace('HERO_MARKUP',()=>read('hero.html'))
 const demo=read('replay.js').replace('ACTION_FIXTURE',()=>read('action.js')).replace('CHAT_FIXTURE',()=>read('chat-send.js'))
@@ -211,8 +211,41 @@ assert.equal(run('page'),6)
 run("render(3);userCenterScreen('agent')")
 assert.equal(run("$('#instruction').value"),'草稿未发')
 run("coachInputDraft='';navHistory=[]")
+// Regression: Zhaopin platform mode switches sidebar, user center, board, history, and supports independent account binding.
+run("who='';zlWho='';choosePlatform('zl',3)")
+assert.equal(run("$('#siteName').textContent"),'智联招聘 官网')
+assert.equal(run("$('#siteMsgLabel').textContent"),'智联投递 / 消息')
+assert.equal(run("$('#siteLoginLabel').textContent"),'智联登录')
+assert.equal(run("$('#confirmAccBtn').hidden"),false)
+assert.equal(run("$('#accountLabel').textContent"),'未连接智联')
+assert(run("!$('.ucHero').textContent.includes('BOSS')&&$('.ucHero').textContent.includes('未连接智联')"))
+const zlCmds=[]
+win.chrome={webview:{postMessage:m=>zlCmds.push(m)}}
+run("document.querySelector('[data-act=\"messages\"]').click()")
+assert.equal(zlCmds.pop(),'ui:zlMessages')
+run("document.querySelector('[data-act=\"login\"]').click()")
+assert.equal(zlCmds.pop(),'ui:zlLogin')
+run("document.querySelector('[data-act=\"confirm\"]').click()")
+assert.equal(zlCmds.pop(),'ui:zlConfirm')
+run("showAuthPrompt('zlBind','智联测试用户');document.querySelector('[data-act=\"zlConfirmBind\"]').click()")
+assert.equal(zlCmds.pop(),'ui:zlConfirmBind')
+run("zlAccount('智联测试用户','https://img.zhaopin.com/avatar.png');render(3)")
+assert.equal(run("$('#accountLabel').textContent"),'智联测试用户')
+assert.equal(run("$('#userCard').classList.contains('connected')"),true)
+assert(run("$('.ucHero').textContent.includes('智联已绑定')&&db.zlAvatar==='https://img.zhaopin.com/avatar.png'"))
+assert.equal(run('isZL()'),true)
+run("render(2)")
+assert(run("!main.textContent.includes('打开 BOSS 消息')&&main.textContent.includes('打开智联投递进度')"))
+run("render(5)")
+assert(run("!main.textContent.includes('BOSS 消息')&&main.textContent.includes('智联投递进度')"))
+delete win.chrome
+run("zlWho='';delete db.zlAvatar;choosePlatform('boss',0)")
+assert.equal(run("$('#siteMsgLabel').textContent"),'BOSS 消息')
+assert.equal(run("$('#siteLoginLabel').textContent"),'BOSS 登录')
+assert.equal(run("$('#confirmAccBtn').hidden"),false)
 run("db.kind='不限';db.role='';db.jobs=[];who='';delete db.avatar;delete db.tone;delete db.sample;db.profile={identity:'',school:'',availability:'',skills:'',advantage:''};db.experiences=[];userTab='profile';suggestion=tone()")
 console.log('PASS smart search intent & unsent job re-selection')
+require('./platforms.test.cjs')({run,win,read,JSDOM})
 if(process.argv.includes('--bench')){
  const time=(label,fn)=>{
   const start=performance.now();fn()

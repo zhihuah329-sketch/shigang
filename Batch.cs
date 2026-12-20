@@ -52,7 +52,7 @@ partial class Studio {
  static string Resource(string name){
   using(var r=new StreamReader(typeof(Studio).Assembly.GetManifestResourceStream(name)))return r.ReadToEnd();
  }
- void InvalidateReview(){approval=null;reviewed=null;}
+ void InvalidateReview(){approval=null;reviewed=null;zlApproved=false;}
  void Require(bool test,string reason){if(!test)throw new InvalidOperationException(reason);}
  void Active(){
   Require(!check&&!IsDisposed,"应用正在退出");
@@ -145,6 +145,7 @@ partial class Studio {
   return await desk.ExecuteScriptAsync("batchLocal("+json.Serialize(j)+","+json.Serialize(step)+")")=="true";
  }
  void Validate(Request r,bool send){
+  Require(!send||!zlApproved,"平台与确认名单不符");
   Require(check?r.account=="测试账号":connected&&!String.IsNullOrWhiteSpace(user)&&user==r.account,"请先在官网登录并确认当前账号");
   Require(r.jobs!=null&&r.jobs.Length>0,"没有可处理的岗位");
   Require(send||r.batchAction=="review","无效请求");
@@ -166,6 +167,8 @@ partial class Studio {
  }
  async Task ReceiveBatch(string raw){
   if(batchBusy)return;
+  var request=json.Deserialize<Request>(raw);
+  if(request.batchAction=="zlReview"||request.batchAction=="zlSend"){await ReceiveZl(request);return;}
   batchBusy=true;cancelBatch=false;stopReason="已停止";
   var ready=new List<Target>();
   var notes=new List<string>();
@@ -177,7 +180,7 @@ partial class Studio {
   bool sending=false,armed=false,clickStarted=false;
   string error="";
   try{
-   var req=json.Deserialize<Request>(raw);
+   var req=request;
    sending=req.batchAction=="send";
    Validate(req,sending);
    InvalidateReview();

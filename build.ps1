@@ -9,7 +9,7 @@ foreach($name in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Win
  Copy-Item -LiteralPath (Join-Path $dllDir $name) -Destination $stage.FullName
 }
 $target=Join-Path $stage.FullName 'Shigang.exe'
-& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /reference:System.Net.Http.dll /codepage:65001 /platform:x64 /target:winexe /win32icon:Shigang.ico "/out:$target" /resource:self-test.js,self-test.js /resource:action.js,action.js /resource:chat-send.js,chat-send.js "/reference:$dllDir/Microsoft.Web.WebView2.Core.dll" "/reference:$dllDir/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Web.Extensions.dll Studio.cs Batch.cs
+& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /reference:System.Net.Http.dll /codepage:65001 /platform:x64 /target:winexe /win32icon:Shigang.ico "/out:$target" /resource:self-test.js,self-test.js /resource:zl-action.js,zl-action.js /resource:action.js,action.js /resource:chat-send.js,chat-send.js "/reference:$dllDir/Microsoft.Web.WebView2.Core.dll" "/reference:$dllDir/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Web.Extensions.dll Studio.cs Batch.cs Zhaopin.cs
 if($LASTEXITCODE){throw 'Build failed'}
 if(Test-Path -LiteralPath $out){
  if((Get-Item -LiteralPath $out).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected release link'}

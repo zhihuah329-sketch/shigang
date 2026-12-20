@@ -8,8 +8,8 @@ using Microsoft.Web.WebView2.WinForms;
 using System.Drawing;
 using System.Net.Http;
 using System.Text;
-[assembly:System.Reflection.AssemblyVersion("1.4.2.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.4.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.5.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.5.1.0")]
 partial class Studio:Form {
  static bool check,resumeCheck;
  static string Version {get{return typeof(Studio).Assembly.GetName().Version.ToString(3);}}
@@ -17,8 +17,8 @@ partial class Studio:Form {
  JavaScriptSerializer json=new JavaScriptSerializer();
  string root=AppDomain.CurrentDomain.BaseDirectory;
  string local;
- bool scanning,connected,avatarSynced,confirmedClose;
- string profile,user,pendingBind;
+ bool scanning,connected,avatarSynced,confirmedClose,zlConnected,zlAvatarSynced;
+ string profile,user,pendingBind,zlUser,zlPendingBind;
  static string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShigangStudio");
  static bool again=true;
  System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer(){Interval=3500};
@@ -47,8 +47,15 @@ partial class Studio:Form {
    boss.SetBounds(left,0,Math.Max(1,ClientSize.Width-left),ClientSize.Height);
   }
  }
- static bool Allowed(string url){
-  Uri u;return Uri.TryCreate(url,UriKind.Absolute,out u)&&u.Scheme=="https"&&(u.Host=="zhipin.com"||u.Host.EndsWith(".zhipin.com"));
+ static bool Allowed(string url,bool bossOnly=false){
+  Uri u;
+  if(!Uri.TryCreate(url,UriKind.Absolute,out u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo!="")return false;
+  return u.Host=="zhipin.com"||u.Host.EndsWith(".zhipin.com",StringComparison.Ordinal)||
+   (!bossOnly&&(u.Host=="zhaopin.com"||u.Host.EndsWith(".zhaopin.com",StringComparison.Ordinal)));
+ }
+ static bool ZhaopinList(Uri u){
+  return u!=null&&(u.Host=="sou.zhaopin.com"||(u.Host=="www.zhaopin.com"&&
+    (u.AbsolutePath.StartsWith("/sou/")||u.AbsolutePath.StartsWith("/jobs/")||u.AbsolutePath=="/sou"||u.AbsolutePath=="/jobs")));
  }
  [STAThread] static void Main(string[] args){
   Guid run;
@@ -107,16 +114,56 @@ partial class Studio:Form {
   desk.CoreWebView2.NavigationStarting+=(s,e)=>{if(e.Uri!=local)e.Cancel=true;};
   desk.CoreWebView2.NewWindowRequested+=(s,e)=>{e.Handled=true;if(!batchBusy&&Allowed(e.Uri)){Tab(true);boss.CoreWebView2.Navigate(e.Uri);}};
   desk.CoreWebView2.NavigationStarting+=(s,e)=>{if(batchBusy)StopBatch("工作台页面发生跳转");InvalidateReview();};
-  boss.CoreWebView2.NavigationStarting+=(s,e)=>{if(!Allowed(e.Uri)&&e.Uri!="about:blank")e.Cancel=true;};
+  boss.CoreWebView2.NavigationStarting+=(s,e)=>{
+   if(zlBusy&&!ZlAddress(e.Uri)){e.Cancel=true;StopBatch("智联请求跳转到其他站点，已停止");return;}
+   if(!Allowed(e.Uri,batchBusy&&!zlBusy)&&e.Uri!="about:blank")e.Cancel=true;
+  };
   boss.CoreWebView2.NewWindowRequested+=(s,e)=>{
    e.Handled=true;
-   if(!Allowed(e.Uri))return;
+   if(zlBusy){StopBatch("智联请求打开新窗口，请手动核对");return;}
+   if(!Allowed(e.Uri,batchBusy))return;
    if(batchBusy&&(!openingChat||cancelBatch||!IsChat(new Uri(e.Uri)))){StopBatch("官网请求打开非当前会话的新窗口，已暂停");return;}
    boss.CoreWebView2.Navigate(e.Uri);
   };
   boss.CoreWebView2.Settings.IsWebMessageEnabled=false;
   var commands=new System.Collections.Generic.Dictionary<string,Action>();
   commands.Add("messages",()=>{Tab(true);boss.CoreWebView2.Navigate("https://www.zhipin.com/web/geek/chat");});
+  commands.Add("zlLogin",()=>{zlConnected=false;zlPendingBind=null;desk.ExecuteScriptAsync("zlAccount('')");Status("请在智联官网登录后点「确认账号」");Tab(true);boss.CoreWebView2.Navigate("https://i.zhaopin.com/");});
+  commands.Add("zlMessages",()=>{Tab(true);boss.CoreWebView2.Navigate("https://i.zhaopin.com/schedule");});
+  commands.Add("zlConfirm",async()=>{
+   try{
+    var name=await ZlIdentity();
+    if(String.IsNullOrWhiteSpace(name)){Status("请在智联官网登录并进入个人中心或职位页");return;}
+    var bound=Path.Combine(dir,"zl-account.txt");
+    if(File.Exists(bound)){
+     var saved=File.ReadAllText(bound);
+     if(saved!=name){
+      zlPendingBind=null;
+      Status("智联账号不符，请点左下角切换档案");
+      await desk.ExecuteScriptAsync("showAuthPrompt('zlMismatch',"+json.Serialize(name)+","+json.Serialize(saved)+")");
+      return;
+     }
+     zlPendingBind=null;zlUser=name;zlConnected=true;Status("已连接智联 "+name);
+     var av=await ZlAvatarUrl();zlAvatarSynced=!String.IsNullOrEmpty(av);
+     await desk.ExecuteScriptAsync("clearAuthPrompt();zlAccount("+json.Serialize(zlUser)+","+json.Serialize(av)+")");Tab(true);
+     return;
+    }
+    zlPendingBind=name;
+    Status("请在左下角确认绑定智联 "+name);
+    await desk.ExecuteScriptAsync("showAuthPrompt('zlBind',"+json.Serialize(name)+")");
+   }catch{Status("请在智联个人中心或职位页重试");}
+  });
+  commands.Add("zlConfirmBind",async()=>{
+   try{
+    if(String.IsNullOrWhiteSpace(zlPendingBind)){Status("请先点「确认账号」");return;}
+    var name=await ZlIdentity();
+    if(name!=zlPendingBind){zlPendingBind=null;Status("智联账号已变化，请重试");await desk.ExecuteScriptAsync("clearAuthPrompt()");return;}
+    var bound=Path.Combine(dir,"zl-account.txt");
+    File.WriteAllText(bound,name);zlUser=name;zlConnected=true;zlPendingBind=null;Status("已绑定智联 "+name);
+    var av=await ZlAvatarUrl();zlAvatarSynced=!String.IsNullOrEmpty(av);
+    await desk.ExecuteScriptAsync("clearAuthPrompt();zlAccount("+json.Serialize(zlUser)+","+json.Serialize(av)+")");Tab(true);
+   }catch{Status("智联绑定失败，请在智联个人中心或职位页重试");}
+  });
   commands.Add("inspect",()=>{if(boss.Source!=null)Tab(true);});
   commands.Add("desk",()=>Tab(false));
   commands.Add("login",()=>{connected=false;desk.ExecuteScriptAsync("account('')");Status("登录后点「确认账号」");Tab(true);boss.CoreWebView2.Navigate("https://www.zhipin.com/web/geek/jobs");});
@@ -154,30 +201,40 @@ partial class Studio:Form {
     await desk.ExecuteScriptAsync("clearAuthPrompt();account("+json.Serialize(user)+","+json.Serialize(av)+")");Tab(true);
    }catch{Status("绑定失败，请在职位页重试");}
   });
-  commands.Add("cancelBind",()=>{pendingBind=null;Status("已取消");});
+  commands.Add("cancelBind",()=>{pendingBind=null;zlPendingBind=null;Status("已取消");});
   commands.Add("switch",()=>{
    
    Tab(false);
    var accounts=Array.ConvertAll(Profiles(),key=>{
     var file=Path.Combine(home,"u-"+key,"account.txt");
-    return new {key=key,label=File.Exists(file)?File.ReadAllText(file):"未绑定 · "+key};
+    var zfile=Path.Combine(home,"u-"+key,"zl-account.txt");
+    var names=new System.Collections.Generic.List<string>();
+    if(File.Exists(file))names.Add("BOSS:"+File.ReadAllText(file));
+    if(File.Exists(zfile))names.Add("智联:"+File.ReadAllText(zfile));
+    return new {key=key,label=names.Count>0?String.Join(" / ",names.ToArray()):"未绑定 · "+key};
    });
    desk.ExecuteScriptAsync("switchAccount("+json.Serialize(profile)+","+json.Serialize(accounts)+")");
   });
   commands.Add("exitNow",async()=>{
-   connected=false;pendingBind=null;
+   connected=false;pendingBind=null;zlConnected=false;zlPendingBind=null;
    try{boss.CoreWebView2.Navigate("about:blank");await boss.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);again=true;Close();}
    catch{Status("未能清除登录态，请在官网退出");}
   });
   commands.Add("exit",()=>{desk.ExecuteScriptAsync("showAuthPrompt('exit')");});
   commands.Add("search",()=>{Tab(true);if(boss.Source==null||boss.Source.AbsolutePath!="/web/geek/jobs")boss.CoreWebView2.Navigate("https://www.zhipin.com/web/geek/jobs");});
   commands.Add("back",()=>{if(boss.CanGoBack)boss.GoBack();});
-  commands.Add("save",async()=>{if(!connected){Status("请先登录并确认账号");return;}await Scan();});
+  commands.Add("save",async()=>{
+   if(boss.Source==null){Status("请先打开职位列表");return;}
+   if(boss.Source.Host=="www.zhaopin.com"||boss.Source.Host=="sou.zhaopin.com"){await Scan(true);return;}
+   if(!connected){Status("请先登录并确认 BOSS 账号");return;}
+   await Scan();
+  });
   desk.CoreWebView2.WebMessageReceived+=async(s,e)=>{
    if(e.Source!=local)return;
    if(e.WebMessageAsJson.StartsWith("\"")){
     var msg=e.TryGetWebMessageAsString();if(!msg.StartsWith("ui:"))return;
     var cmd=msg.Substring(3);
+    if(cmd=="zlResume"){if(zlBusy&&zlPaused)zlContinue=true;return;}
     if(cmd=="stop"){StopBatch("已手动停止本批");Status("已停止后续操作，请核对当前会话");return;}
     if(cmd=="quitNow"){if(batchBusy)StopBatch("正在退出应用");confirmedClose=true;Close();return;}
     if(cmd.StartsWith("chrome:")){
@@ -193,7 +250,7 @@ partial class Studio:Form {
     }
     if(cmd.StartsWith("job:")){
      string target=cmd.Substring(4);
-     if(System.Text.RegularExpressions.Regex.IsMatch(target,@"^https://www\.zhipin\.com/job_detail/[\w~-]+\.html\z")){
+     if(System.Text.RegularExpressions.Regex.IsMatch(target,@"^https://(?:www\.zhipin\.com/job_detail/[\w~-]+\.html|www\.zhaopin\.com/jobdetail/[\w-]+\.html?|jobs\.zhaopin\.com/[\w-]+\.html?)\z")){
       if(check)await desk.ExecuteScriptAsync("window.checkedURL="+json.Serialize(target));
       else{Tab(true);boss.CoreWebView2.Navigate(target);}
      }
@@ -211,12 +268,19 @@ partial class Studio:Form {
    }
    Status("请在官网手动沟通");
   };
-  timer.Tick+=async(s,e)=>{if(boss.Source!=null&&(boss.Source.AbsolutePath.StartsWith("/web/geek/jobs")||boss.Source.AbsolutePath=="/web/geek/job"))await Scan();};
+  timer.Tick+=async(s,e)=>{
+   if(!boss.Visible||boss.Source==null)return;
+   if(ZhaopinList(boss.Source))await Scan(true);
+   else if(boss.Source.AbsolutePath.StartsWith("/web/geek/jobs")||boss.Source.AbsolutePath=="/web/geek/job")await Scan();
+  };
   if(check){
    desk.CoreWebView2.NavigationCompleted+=async(s,e)=>{
     try{
      Require(RemainingGap(0)==3000&&RemainingGap(1100)==1900&&RemainingGap(2999)==1&&RemainingGap(3000)==0&&RemainingGap(15000)==0,"interval check failed");
      CheckReviewRules();
+     Require(Allowed("https://www.zhaopin.com/jobs/")&&!Allowed("https://www.zhaopin.com/jobs/",true)
+      &&!Allowed("https://zhaopin.com.example.org/")&&!Allowed("http://www.zhaopin.com/")
+      &&!Allowed("https://example.org@www.zhaopin.com/"),"platform navigation guard");
      var stream=typeof(Studio).Assembly.GetManifestResourceStream("self-test.js");
      using(var reader=new StreamReader(stream)){
       var test=reader.ReadToEnd();
@@ -277,19 +341,39 @@ partial class Studio:Form {
    return json.Deserialize<string>(await boss.ExecuteScriptAsync("(()=>{for(const img of document.querySelectorAll('#header .nav-figure img,.user-nav .nav-figure img,.nav-figure img,.user-nav img,.header-user img,.user-avatar img')){const s=img.currentSrc||img.src||'';if(/^https:\\/\\//i.test(s)&&!/(?:logo|favicon|qr|qrcode|badge)/i.test(s))return s}return null})()"));
   }catch{return null;}
  }
- async Task Scan(){
-  if(scanning||batchBusy||!connected||boss.Source==null||boss.Source.Host!="www.zhipin.com")return;
+ async Task<string> ZlIdentity(){
+  if(boss.Source==null||!ZlAddress(boss.Source.AbsoluteUri))return null;
+  try{
+   return json.Deserialize<string>(await boss.ExecuteScriptAsync("(()=>{if(/登录|注册/.test(document.title))return null;const vis=s=>[...document.querySelectorAll(s)].filter(e=>{const st=getComputedStyle(e);return e.getClientRects().length&&st.visibility!=='hidden'&&st.opacity!=='0'&&!e.closest('[hidden],[aria-hidden=true]')});if(vis('header a,.header a,.login-dialog,[role=dialog],.login-modal').some(e=>/^(登录|登录\\/注册|登录注册)$|请先登录|扫码登录|短信登录/.test((e.innerText||'').replace(/\\s+/g,''))))return null;for(const sel of ['header .user-name','.user-info__name','.user-center__name','.header__user-name','.zp-header .nickname','.nav-user__name','.zp-welcome__username','.resume-info__name','.user-detail__name','.userinfo-name','.user-name','.header .username','.user-info .name','.my-info .name']){for(const el of vis(sel)){const s=(el.innerText||'').trim().split('\\n')[0].trim();if(s&&s.length<=40&&!/^(登录|注册|个人中心|退出|首页|职位|消息|简历|求职|APP|校园|我的)$/.test(s)&&!/登录|注册/.test(s))return s}}return null})()"));
+  }catch{return null;}
+ }
+ async Task<string> ZlAvatarUrl(){
+  if(boss.Source==null||!ZlAddress(boss.Source.AbsoluteUri))return null;
+  try{
+   return json.Deserialize<string>(await boss.ExecuteScriptAsync("(()=>{for(const img of document.querySelectorAll('header img,.zp-header img,.user-info img,.user-avatar img,.resume-info img,.my-info img')){const s=img.currentSrc||img.src||'';if(/^https:\\/\\//i.test(s)&&!/(?:logo|favicon|qr|qrcode|badge|icon)/i.test(s))return s}return null})()"));
+  }catch{return null;}
+ }
+ async Task Scan(bool zhaopin=false){
+  if(scanning||batchBusy||boss.Source==null)return;
+  if(!zhaopin&&(!connected||boss.Source.Host!="www.zhipin.com"))return;
+  var source=boss.Source;
   scanning=true;
   try{
-   if(await Identity()!=user){Status("请检查登录状态");return;}
-   if(!avatarSynced){
+   if(!zhaopin&&await Identity()!=user){Status("请检查登录状态");return;}
+   if(!zhaopin&&!avatarSynced){
     var av=await AvatarUrl();
     if(!String.IsNullOrEmpty(av)){avatarSynced=true;await desk.ExecuteScriptAsync("setAvatar("+json.Serialize(av)+")");}
    }
+   if(zhaopin&&zlConnected&&!zlAvatarSynced){
+    var zav=await ZlAvatarUrl();
+    if(!String.IsNullOrEmpty(zav)){zlAvatarSynced=true;await desk.ExecuteScriptAsync("setZlAvatar("+json.Serialize(zav)+")");}
+   }
+   if(batchBusy||boss.Source!=source)return;
    var data=await boss.ExecuteScriptAsync(Script("scan"));
+   if(batchBusy||boss.Source!=source)return;
    if(data=="null"||data=="[]"){Status("未识别到职位，请查看搜索列表");return;}
-   var n=await desk.ExecuteScriptAsync("collect("+data+")");
-   Status("本页匹配 "+n+" 条 · 仅本地收录");
+   var n=await desk.ExecuteScriptAsync("collectPage("+data+","+(zhaopin?"'zl'":"'boss'")+")");
+   Status(json.Deserialize<string>(n)??"请在职位列表重试");
   }catch{Status("请等待页面加载后再收录");}finally{scanning=false;}
  }
 }

@@ -1,15 +1,22 @@
 const $=s=>document.querySelector(s),main=$('main'),dlg=$('dialog')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
 let db=JSON.parse(localStorage.getItem('studio')||'null')||{jobs:[],cv:'',role:'',city:'',kind:'不限',exclude:'',intro:''}
-let who='',page=0,chosen=new Set(),filter=''
+let who='',zlWho='',page=0,chosen=new Set(),filter=''
 function save(){localStorage.setItem('studio',JSON.stringify(db))}
 function setAvatar(url){
  if(typeof url==='string'&&/^https:\/\//i.test(url.trim())){
   db.avatar=url.trim();save();markPage(page)
-  if(page===3){const av=$('.ucAvatar');if(av)av.innerHTML=avatarMarkup(who?Array.from(who.trim())[0]:'我')}
+  if(page===3&&!isZL()){const av=$('.ucAvatar');if(av)av.innerHTML=avatarMarkup(who?Array.from(who.trim())[0]:'我','boss')}
  }
 }
-function account(name,avatar){if(who!==name)pauseDrafts();who=name;if(avatar)setAvatar(avatar);render(0)}
+function setZlAvatar(url){
+ if(typeof url==='string'&&/^https:\/\//i.test(url.trim())){
+  db.zlAvatar=url.trim();save();markPage(page)
+  if(page===3&&isZL()){const av=$('.ucAvatar');if(av)av.innerHTML=avatarMarkup(zlWho?Array.from(zlWho.trim())[0]:'我','zl')}
+ }
+}
+function account(name,avatar){db.platform='boss';if(who!==name)pauseDrafts();who=name;if(avatar)setAvatar(avatar);render(0)}
+function zlAccount(name,avatar){db.platform='zl';zlWho=name;if(avatar)setZlAvatar(avatar);render(0)}
 const words=s=>s.toLowerCase().split(/[,，、\s]+/).filter(Boolean)
 const kinds=['实习','校招','社招','兼职','全职未细分','待核实']
 let category=db.lastFilter?.category||(db.kind==='不限'?'全部':db.kind),onlyMatch=!!db.lastFilter?.onlyMatch
@@ -55,11 +62,11 @@ function bindDegree(){
   chosen.clear();pauseDrafts();save()
   if(page===1)showJobs()
   else if(page===6)queueScreen()
-  else{updateStats();$('#begin').previousElementSibling.querySelector('b').textContent='待沟通清单 · '+pendingJobs().length+' 家';$('#begin').textContent=pendingJobs().length?'继续投递 →':'开始投递 →'}
+  else{updateStats();if(!$('#begin'))return;$('#begin').previousElementSibling.querySelector('b').textContent='待沟通清单 · '+pendingJobs().length+' 家';$('#begin').textContent=pendingJobs().length?'继续投递 →':'开始投递 →'}
  }
 }
 function visibleJob(j){
- return degreeMatch(j)&&(category==='全部'||categoryOf(j)===category)&&(!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city))&&textSearch(j,filter)
+ return jobSource(j)===(isZL()?'zl':'boss')&&degreeMatch(j)&&(category==='全部'||categoryOf(j)===category)&&(!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city))&&textSearch(j,filter)
 }
 function mismatch(j,manual=false){
  if(!degreeMatch(j))return '学历要求不匹配'
@@ -80,24 +87,28 @@ const normalize=t=>t.normalize('NFKC').toLowerCase().replace(/\s/g,'')
 let scanNote=''
 function updateStats(){
  if(!firmLocks)return withFirmLocks(updateStats)
- const totals=[db.jobs.length,db.jobs.filter(eligible).length,db.jobs.filter(j=>['仅默认招呼','自行发送','已有沟通','页面显示自定义消息'].includes(contactStatus(j))).length,db.jobs.filter(countedSubmission).length]
+ const jobs=currentJobs()
+ const totals=[jobs.length,jobs.filter(eligible).length,jobs.filter(j=>['仅默认招呼','自行发送','已有沟通','页面显示自定义消息'].includes(contactStatus(j))).length,jobs.filter(countedSubmission).length]
+ if($('#zlCount'))$('#zlCount').textContent=jobs.length
  document.querySelectorAll('.stats b').forEach((el,i)=>el.textContent=totals[i])
  const msg=$('#scanNote')
  if(!msg)return
- if(!who){
+ if(isZL()){
+  msg.textContent=!zlWho?'当前档案尚未连接智联账号。请先登录智联官网，再点击「确认账号」绑定本档案。':(scanNote||'已连接智联账号。打开智联搜索列表即可收录，核对名单后批量投递。')
+ }else if(!who){
   msg.textContent='当前档案尚未连接 BOSS 账号。请先登录官网，再点击「确认账号」绑定本档案。'
  }else{
   msg.textContent=scanNote||(totals[0]?'当前为本机记录。打开 BOSS 搜索可继续收录。':'已确认账号。点「保存并搜索 BOSS」，等职位列表加载后返回工作台。')
   if(totals[0]&&!totals[1])msg.textContent+=' 暂无可选岗位，请检查城市、关键词、招聘类型及沟通状态。'
  }
  const actions=$('#scanActions')
- if(actions)actions.hidden=!!who
+ if(actions)actions.hidden=isZL()?!!zlWho:!!who
 }
 function collect(rows){
  if(!Array.isArray(rows)){scanNote=rows?.hint||'未识别到岗位，请检查职位页。';updateStats();return 0}
  let count=0,added=0
  const links=new Map(),roles=new Map()
- const roleKey=j=>JSON.stringify([normalize(j.company||''),normalize(j.title)])
+ const roleKey=j=>JSON.stringify([jobSource(j),normalize(j.company||''),normalize(j.title)])
  function index(j,i){
   const url=jobURL(j),key=roleKey(j)
   if(url&&!links.has(url))links.set(url,i)
@@ -105,7 +116,7 @@ function collect(rows){
  }
  db.jobs.forEach(index)
  for(const j of rows){
-  if(!/^https:\/\/www\.zhipin\.com\/job_detail\/[\w~-]+\.html$/.test(j.link))continue
+  if(!jobURL(j)||jobURL(j)!==j.link||!j.title||!j.company)continue
   if(match(j))count++
   const prior=db.jobs[Math.min(links.get(j.link)??Infinity,roles.get(roleKey(j))??Infinity)]
   if(prior){
@@ -127,7 +138,7 @@ function collect(rows){
   db.jobs.push({...j,state:'待确认',time:Date.now(),log:[],memo:''});added++
  }
  scanNote='最近一次读取 '+rows.length+' 条 · 本页匹配 '+count+' 条 · 已按职位链接去重'
- if(added){save();if(page===6&&!dlg.open)queueScreen();$('#badge').textContent=db.jobs.length;if(page===1&&!dlg.open)showJobs();pumpDrafts()}
+ if(added){save();if(page===6&&!dlg.open)isZL()?zlQueue():queueScreen();$('#badge').textContent=currentJobs().length||'';if(page===1&&!dlg.open)showJobs();pumpDrafts()}
  updateStats()
  return count
 }
@@ -135,14 +146,14 @@ const stages=['待确认','已沟通','已投递','笔试','面试','Offer','已
 function result(link,state,recruiter){
  const j=db.jobs.find(x=>x.link===link)
  if(!j)return
- if(state==='待确认'&&!['待确认','待沟通','已跳过','官网沟通按钮不可用'].includes(j.state))return
+ if(state==='待确认'&&!['待投递','待确认','待沟通','已跳过','官网沟通按钮不可用'].includes(j.state))return
  if(recruiter)j.recruiter=recruiter
  j.updatedAt=Date.now()
  if(state==='已投递'&&!j.sentAt)j.markedAt=j.updatedAt
  if(state==='待确认'||state==='已沟通')delete j.markedAt
  if(j.state==='待沟通'&&state!=='待沟通')delete j.queuedAt
  j.state=state;j.log??=[];j.log.push(new Date().toLocaleString()+' '+state)
- chosen.delete(db.jobs.indexOf(j));save();if(page===6&&!batchWorking)queueScreen();if(page===5)drawHistory();if(!dlg.open&&page===0)updateStats();else if(!dlg.open&&page<3)render(page)
+ chosen.delete(db.jobs.indexOf(j));save();if(page===6&&!batchWorking)isZL()?zlQueue():queueScreen();if(page===5)drawHistory();if(!dlg.open&&page===0)updateStats();else if(!dlg.open&&page<3)render(page)
 }
 // Index only a synchronous read pass. A later reservation always reads live records.
 let firmLocks=null
@@ -168,6 +179,7 @@ function blocked(j,manual=false){
 function eligible(j){return j.state==='待确认'&&!deliveryKind(j)&&!blocked(j)}
 function selectable(j){return j.state==='待确认'&&!deliveryKind(j)&&!blocked(j,true)}
 function progressLabel(j){
+ if(jobSource(j)==='zl'&&j.state!=='待确认')return j.state
  if(j.state!=='待确认')return contactStatus(j)
  if(selectable(j)&&!inCity(j.city))return (j.city?'其他城市':'城市未标明')+' · 可手选'
  return blocked(j)||relevance(db.role,j).label||(j.msg?'草稿已备好 · 未发送':'已收录 · 未发起沟通')
@@ -188,7 +200,7 @@ function selectBatch(){
 }
 function modal(title,body){dlg.onclose=null;dlg.innerHTML=`<div class=row><h2>${esc(title)}</h2><button class=push onclick="dlg.close()">关闭</button></div>${body}`;if(!dlg.open)dlg.showModal()}
 function emptyBatch(){
- const pending=db.jobs.filter(j=>j.state==='待确认')
+ const pending=db.jobs.filter(j=>jobSource(j)==='boss'&&j.state==='待确认')
  const queued=pendingJobs().filter(j=>j.state==='待沟通')
  const skipped=db.jobs.filter(j=>['已跳过','官网沟通按钮不可用'].includes(j.state)&&canReselect(j))
  const reasons=new Map()
@@ -206,7 +218,7 @@ function emptyBatch(){
  ${queued.length?'<button id=openQueued class=on>去发送清单中未发出的 '+queued.length+' 家 →</button> <button id=releaseQueued>将未发清单退回重选</button>':''}
  ${skipped.length?'<button id=restoreSkipped>恢复已跳过的 '+skipped.length+' 家到可选</button>':''}
  ${!n&&picks.length?'<button class=on id=pickRelated>查看可手选的相关岗位（'+picks.length+'）</button>':''}
- <button onclick="dlg.close();findBoss(true)">智能搜索 BOSS</button>
+ <button onclick="dlg.close();findBoss(true)">搜索${platformName()}</button>
  <button onclick="dlg.close();render(0)">修改求职意向</button>
  <p>仅清除页面筛选不会改变已保存的意向。未确认账号时，请在左下角点击「确认账号」。</p>`)
  if($('#pickRelated'))$('#pickRelated').onclick=()=>{dlg.close();category=target;onlyMatch=false;filter='';chosen.clear();render(1)}
@@ -224,17 +236,19 @@ function edit(i){
  <p>招呼语</p><textarea id=msg placeholder="输入草稿，或点上方按钮生成">${esc(j.msg||'')}</textarea><button onclick="navigator.clipboard.writeText($('#msg').value).then(()=>this.textContent='已复制').catch(()=>$('#msg').select())">复制话术</button>
  <p>跟进记录</p><textarea id=memo>${esc(j.memo)}</textarea><button id=commit class=on>保存记录</button><pre>${esc((j.log||[]).join('\n'))}</pre>`)
  $('#personal').onclick=()=>previewJob({...j,jd:$('#jd').value},db.intro,$('#personal'),$('#reason'),$('#msg'))
- $('#commit').onclick=()=>{const changed=(j.jd||'')!==$('#jd').value;j.jd=$('#jd').value;j.memo=$('#memo').value;const nextMsg=changed&&j.msg===$('#msg').value?'':$('#msg').value;if(nextMsg.trim())j.msg=nextMsg;else delete j.msg;delete j.autoText;delete j.why;const nextState=$('#state').value;dlg.close();if(nextState!==j.state)result(j.link,nextState);else{j.updatedAt=Date.now();save();if(page===6&&!batchWorking)queueScreen();if(page===5)drawHistory();if(!dlg.open&&page===0)updateStats();else if(!dlg.open&&page<3)render(page)};pumpDrafts()}
+ $('#commit').onclick=()=>{const changed=(j.jd||'')!==$('#jd').value;j.jd=$('#jd').value;j.memo=$('#memo').value;const nextMsg=changed&&j.msg===$('#msg').value?'':$('#msg').value;if(nextMsg.trim())j.msg=nextMsg;else delete j.msg;delete j.autoText;delete j.why;const nextState=$('#state').value;dlg.close();if(nextState!==j.state)result(j.link,nextState);else{j.updatedAt=Date.now();save();if(page===6&&!batchWorking)isZL()?zlQueue():queueScreen();if(page===5)drawHistory();if(!dlg.open&&page===0)updateStats();else if(!dlg.open&&page<3)render(page)};pumpDrafts()}
 }
 function card(j){
  const i=db.jobs.indexOf(j),canPick=selectable(j),canRedo=!canPick&&canReselect(j)
  const hits=typeof profileSkillHits==='function'?profileSkillHits(j):[]
- const actionHtml=canPick
+ const actionHtml=jobSource(j)==='zl'
+  ?zlCard(j,i,canPick)
+  :canPick
   ?`<button class=on onclick="addQueue([${i}])">加入清单</button><label><input type=checkbox data-job="${i}" ${chosen.has(i)?'checked':''} onchange="this.checked?chosen.add(${i}):chosen.delete(${i});summary()"> 选择</label>`
   :canRedo
    ?`${j.state==='待沟通'?`<button onclick="result(db.jobs[${i}].link,'待确认')">移出清单</button>`:`<button class=on onclick="addQueue([${i}])">重新加入</button>`}<label><input type=checkbox data-job="${i}" ${chosen.has(i)?'checked':''} onchange="this.checked?chosen.add(${i}):chosen.delete(${i});summary()"> ${j.state==='待沟通'?'重选':'重选'}</label>`
    :`<a href="${esc(jobURL(j))}" target="_blank" style="margin-left:auto">查看原岗 ↗</a>`
- return `<article class="t${kinds.indexOf(categoryOf(j))}"><div class=row><i>${categoryOf(j)}</i><b class="push jobPay">${esc(j.pay)}</b></div><h3>${esc(j.title)}</h3><p>${esc(j.company+' · '+j.city+' · '+educationOf(j))}</p><small style="color:${canPick||canRedo?'var(--ok)':'var(--muted)'}">${esc(progressLabel(j))}${j.state==='待沟通'?' · 未发送，可重选':''}</small>${hits.length?`<span class=skillTag>命中技能 · ${esc(hits.join(' / '))}</span>`:''}${j.resumeNote?`<small style="color:var(--accent-ink)">附件 · ${esc(j.resumeNote)}</small>`:""}<div class=cardFoot><button onclick="edit(${i})">详情</button>${actionHtml}</div></article>`
+ return `<article class="t${kinds.indexOf(categoryOf(j))}"><div class=row><i>${sourceLabel(j)} · ${categoryOf(j)}</i><b class="push jobPay">${esc(j.pay)}</b></div><h3>${esc(j.title)}</h3><p>${esc(j.company+' · '+j.city+' · '+educationOf(j))}</p><small style="color:${canPick||canRedo?'var(--ok)':'var(--muted)'}">${esc(progressLabel(j))}${j.state==='待沟通'?' · 未发送，可重选':''}</small>${hits.length?`<span class=skillTag>命中技能 · ${esc(hits.join(' / '))}</span>`:''}${j.resumeNote?`<small style="color:var(--accent-ink)">附件 · ${esc(j.resumeNote)}</small>`:""}<div class=cardFoot><button onclick="edit(${i})">${jobSource(j)==='zl'?'详情 / 记录进度':'详情'}</button>${actionHtml}</div></article>`
 }
 function updateApplyButton(){
  const button=$('#quickApply')
@@ -244,7 +258,7 @@ function summary(){
  updateApplyButton()
  if(!firmLocks)return withFirmLocks(summary)
  const rows=db.jobs.filter(visibleJob)
- if($('#number'))$('#number').textContent='显示 '+rows.length+' / '+db.jobs.length+' 岗 · 可选 '+rows.filter(j=>selectable(j)||canReselect(j)).length+' · 可批选 '+new Set(rows.filter(eligible).map(j=>normalize(j.company))).size+' 家 · 已选 '+chosen.size
+ if($('#number'))$('#number').textContent='显示 '+rows.length+' / '+currentJobs().length+' 岗'+(' · 可选 '+rows.filter(j=>selectable(j)||canReselect(j)).length+' · 可批选 '+new Set(rows.filter(eligible).map(j=>normalize(j.company))).size+' 家 · 已选 '+chosen.size)
 }
 function applyLibraryRole(clear=false){
  const role=clear?'':$('#libraryRole').value.trim()
@@ -269,10 +283,11 @@ function clearLibraryFilters(all=false){
  save();render(1)
 }
 function emptyLibraryCard(){
- if(!db.jobs.length)return '<article class=emptyCard><h3>岗位库还是空的</h3><p>先在顶部搜索或点击左侧「职位搜索」打开 BOSS 浏览职位，列表会自动收录到这里。</p><button type=button class=on onclick="findBoss(true)">去 BOSS 搜索职位 ↗</button></article>'
+ const jobs=currentJobs()
+ if(!jobs.length)return `<article class=emptyCard><h3>岗位库还是空的</h3><p>先在顶部搜索或点击左侧「职位搜索」打开 ${platformName()} 浏览职位，列表会自动收录到这里。</p><button type=button class=on onclick="findBoss(true)">去 ${platformName()} 搜索职位 ↗</button></article>`
  const reasons=[]
- const byDegree=db.jobs.filter(degreeMatch)
- if(byDegree.length<db.jobs.length)reasons.push('学历筛选「'+esc(db.degree)+'」隐藏了 '+(db.jobs.length-byDegree.length)+' 岗')
+ const byDegree=jobs.filter(degreeMatch)
+ if(byDegree.length<jobs.length)reasons.push('学历筛选「'+esc(db.degree)+'」隐藏了 '+(jobs.length-byDegree.length)+' 岗')
  const byCat=byDegree.filter(j=>category==='全部'||categoryOf(j)===category)
  if(byCat.length<byDegree.length)reasons.push('分类「'+esc(category)+'」隐藏了 '+(byDegree.length-byCat.length)+' 岗')
  const byMatch=byCat.filter(j=>!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city))
@@ -280,10 +295,10 @@ function emptyLibraryCard(){
  const byText=byMatch.filter(j=>textSearch(j,filter))
  if(byText.length<byMatch.length)reasons.push('本地筛选词「'+esc(filter)+'」隐藏了 '+(byMatch.length-byText.length)+' 岗')
  return `<article class=emptyCard>
-  <h3>当前筛选下没有匹配岗位（已收录共 ${db.jobs.length} 岗）</h3>
+  <h3>当前筛选下没有匹配岗位（已收录共 ${jobs.length} 岗）</h3>
   ${reasons.length?`<div class=emptyReasons>${reasons.map(r=>`<p>• ${r}</p>`).join('')}</div>`:'<p>请调整筛选条件或查看全部已收录岗位。</p>'}
   <div class=row style="gap:8px;margin-top:12px;flex-wrap:wrap">
-   <button type=button class=on onclick="clearLibraryFilters(true)">一键显示全部 ${db.jobs.length} 岗</button>
+   <button type=button class=on onclick="clearLibraryFilters(true)">一键显示全部 ${jobs.length} 岗</button>
    ${onlyMatch?'<button type=button onclick="onlyMatch=false;if($(\'#onlyMatchBox\'))$(\'#onlyMatchBox\').checked=false;showJobs()">取消「仅显示符合意向」</button>':''}
    ${category!=='全部'?'<button type=button onclick="pickCategory(\'全部\')">切换到「全部」分类</button>':''}
    ${filter?'<button type=button onclick="filter=\'\';render(1)">清空本地筛选词</button>':''}
@@ -293,8 +308,9 @@ function emptyLibraryCard(){
 }
 function showJobs(){
  if(!firmLocks)return withFirmLocks(showJobs)
+ const platformJobs=currentJobs()
  db.lastFilter={filter,category,onlyMatch};save()
- $('#groups').innerHTML=['全部',...kinds].map(k=>`<button class="${category===k?'on':''}" onclick="pickCategory('${k}')">${k} ${db.jobs.filter(j=>k==='全部'||categoryOf(j)===k).length}</button>`).join('')
+ $('#groups').innerHTML=['全部',...kinds].map(k=>`<button class="${category===k?'on':''}" onclick="pickCategory('${k}')">${k} ${platformJobs.filter(j=>k==='全部'||categoryOf(j)===k).length}</button>`).join('')
  const list=db.jobs.filter(visibleJob)
  $('#cards').innerHTML=list.length?list.map(j=>({j,score:(eligible(j)?0:selectable(j)?10:canReselect(j)?15:30)+(inCity(j.city)?0:10)+relevance(db.role,j).rank-(typeof profileSkillHits==='function'&&profileSkillHits(j).length?1:0)})).sort((a,b)=>a.score-b.score).map(x=>card(x.j)).join(''):emptyLibraryCard()
  summary()
@@ -305,15 +321,15 @@ function render(p){
  renderedOnce=true
  page=p
  markPage(p)
- if(p===6)queueScreen()
+ if(p===6)isZL()?zlQueue():queueScreen()
  if(p===5)historyScreen()
  if(p===4)settingsAI()
  if(!p){
- main.innerHTML=`HERO_MARKUP
+ main.innerHTML=`${platformBar()}HERO_MARKUP
  <div class=stats>${[['已收录岗位',db.jobs.length],['符合当前条件',db.jobs.filter(eligible).length],['已沟通',db.jobs.filter(j=>['仅默认招呼','自行发送','已有沟通','页面显示自定义消息'].includes(contactStatus(j))).length],['已标记投递',db.jobs.filter(countedSubmission).length]].map(([t,n])=>`<article>${t}<b>${n}</b></article>`).join('')}</div>
  <div class=homeActionRow>
-  <article class=homeQueueCard><div><b>待沟通清单 · ${pendingJobs().length} 家</b><br><small>选好岗位，确认后逐家发送</small></div><button class="on push" id=begin onclick="launchQueue()">${pendingJobs().length?'继续投递':'开始投递'} →</button></article>
-  <div id=scanBar class=row><p id=scanNote role=status></p><span id=scanActions class=row><button type=button class=on onclick="host('login')">1. 打开并登录</button><button type=button onclick="host('confirm')">2. 确认账号</button></span></div>
+  ${isZL()?'<article class=homeQueueCard><div><b>智联招聘 · <span id=zlCount></span> 岗</b><br><small>勾选岗位并核对名单后批量投递</small></div><button class="on push" onclick="render(zlPending().length?6:1)">批量投递 →</button></article>':`<article class=homeQueueCard><div><b>待沟通清单 · ${pendingJobs().length} 家</b><br><small>选好岗位，确认后逐家发送</small></div><button class="on push" id=begin onclick="launchQueue()">${pendingJobs().length?'继续投递':'开始投递'} →</button></article>`}
+  <div id=scanBar class=row><p id=scanNote role=status></p><span id=scanActions class=row><button type=button class=on onclick="host(isZL()?'zlLogin':'login')">1. 打开并登录</button><button type=button onclick="host(isZL()?'zlConfirm':'confirm')">2. 确认账号</button></span></div>
  </div>
  <div class=homeSplit>
   <article>
@@ -321,12 +337,12 @@ function render(p){
    <div class=grid>${[['role','职位关键词','任意专业或职位，如 前端、财务、嵌入式'],['city','城市','全国 或 北京，上海，深圳'],['exclude','排除词','如 销售，培训']].map(([k,n,h])=>`<label>${n}<input style="width:100%" id=${k} placeholder="${h}" value="${esc(db[k])}"></label>`).join('')}</div>
    ${degreeControl()}
    <div class="row kinds"><select hidden id=kind>${['不限','实习','校招','社招','兼职','全职未细分'].map(v=>`<option ${db.kind===v?'selected':''}>${v}</option>`).join('')}</select>${['不限',...kinds.slice(0,-1)].map(v=>`<button class="${db.kind===v?'on':''}" onclick="$('#kind').value=this.textContent;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===this))">${v}</button>`).join('')}</div>
-   <div class=row style="margin-top:14px;gap:8px"><button class=on id=searchNow>保存并搜索 BOSS ↗</button><button id=apply>仅保存条件</button><button onclick="render(3)">用户中心 · 经历与 Agent</button></div>
+   <div class=row style="margin-top:14px;gap:8px"><button class=on id=searchNow>保存并搜索 ${platformName()} ↗</button><button id=apply>仅保存条件</button><button onclick="render(3)">用户中心 · 经历与 Agent</button></div>
   </article>
   <article>
    <div class=secHead><div><h3>按意向快捷检索</h3><small>当前类型 · ${esc(db.kind)}</small></div></div>
    ${searchLinks(searchChoices(db.role,db.city,db.kind))}${relatedSearchLinks()}
-   <div class=guide><span><em>01</em>官网授权登录</span><span><em>02</em>左下角确认账号</span><span><em>03</em>浏览并收录职位</span><span><em>04</em>核对名单并发送</span></div>
+   ${isZL()?'<div class=guide><span><em>01</em>搜索智联</span><span><em>02</em>浏览列表</span><span><em>03</em>确认投递名单</span><span><em>04</em>记录进度</span></div>':'<div class=guide><span><em>01</em>官网授权登录</span><span><em>02</em>左下角确认账号</span><span><em>03</em>浏览并收录职位</span><span><em>04</em>核对名单并发送</span></div>'}
   </article>
  </div>`
  updateStats()
@@ -334,7 +350,7 @@ function render(p){
  $('#apply').onclick=()=>{pauseDrafts();scanNote='';for(const k of ['role','city','exclude','kind'])db[k]=$('#'+k).value.trim();category=db.kind==='不限'?'全部':db.kind;filter='';chosen.clear();delete db.lastFilter;save();render(0);$('#apply').textContent='已保存 ✓'}
  $('#searchNow').onclick=()=>{$('#apply').click();findBoss(true)}
  }
- if(p===1){const unsentN=db.jobs.filter(j=>j.state==='待沟通').length;main.innerHTML=`<article class=filterPanel><div class=filterRow><input id=searchTerm onkeydown="if(event.key===\x27Enter\x27&&!event.isComposing)findBoss()" placeholder="输入专业、技能、岗位或一句话（如：上海 产品实习，不要销售）"><button class=on onclick="findBoss()">智能搜索 BOSS</button><a href="https://www.zhipin.com/" target="_blank">官网职位分类 ↗</a></div><div class=filterRow><label style="display:flex;align-items:center;gap:8px;flex:1;min-width:260px">职位方向<input id=libraryRole style="flex:1;margin:0" value="${esc(db.role)}" placeholder="任意专业、职位或别称，逗号/斜杠分隔" onkeydown="if(event.key==='Enter'&&!event.isComposing)applyLibraryRole()"></label><button onclick="applyLibraryRole()" id=setRole>应用并保存</button><button id=allRoles onclick="applyLibraryRole(true)">不限专业</button><label style="margin-left:auto"><input id=onlyMatchBox type=checkbox ${onlyMatch?'checked':''} onchange="onlyMatch=this.checked;chosen.clear();showJobs()"> 仅显示符合意向</label></div><div class=filterRow style="flex-direction:column;align-items:stretch;gap:4px">${relatedSearchLinks()}${degreeControl()}<div id=groups></div></div></article><article class=libToolbar><input placeholder="本地筛选（如 上海 前端 -销售）" value="${esc(filter)}" oninput="filter=this.value;chosen.clear();showJobs()"><button id=quickApply class=on onclick="quickApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="addQueue([...chosen])">先存清单</button>${unsentN?`<button type=button onclick="releaseQueue()">退回未发 (${unsentN})</button>`:''}<b id=number></b></article><div id=cards class=grid></div>`;bindDegree();showJobs()}
+ if(p===1){const unsentN=db.jobs.filter(j=>j.state==='待沟通').length;main.innerHTML=`${platformBar()}<article class=filterPanel><div class=filterRow><input id=searchTerm onkeydown="if(event.key===\x27Enter\x27&&!event.isComposing)findBoss()" placeholder="输入专业、技能、岗位或一句话（如：上海 产品实习，不要销售）"><button class=on onclick="findBoss()">搜索${platformName()}</button><a href="${isZL()?'https://www.zhaopin.com/':'https://www.zhipin.com/'}" target="_blank">官网职位分类 ↗</a></div><div class=filterRow><label style="display:flex;align-items:center;gap:8px;flex:1;min-width:260px">职位方向<input id=libraryRole style="flex:1;margin:0" value="${esc(db.role)}" placeholder="任意专业、职位或别称，逗号/斜杠分隔" onkeydown="if(event.key==='Enter'&&!event.isComposing)applyLibraryRole()"></label><button onclick="applyLibraryRole()" id=setRole>应用并保存</button><button id=allRoles onclick="applyLibraryRole(true)">不限专业</button><label style="margin-left:auto"><input id=onlyMatchBox type=checkbox ${onlyMatch?'checked':''} onchange="onlyMatch=this.checked;chosen.clear();showJobs()"> 仅显示符合意向</label></div><div class=filterRow style="flex-direction:column;align-items:stretch;gap:4px">${relatedSearchLinks()}${degreeControl()}<div id=groups></div></div></article><article class=libToolbar><input placeholder="本地筛选（如 上海 前端 -销售）" value="${esc(filter)}" oninput="filter=this.value;chosen.clear();showJobs()">${isZL()?'<button id=quickApply class=on onclick="zlApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="zlAdd([...chosen])">先存清单</button><button onclick="render(6)">待投递清单</button>':`<button id=quickApply class=on onclick="quickApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="addQueue([...chosen])">先存清单</button>${unsentN?`<button type=button onclick="releaseQueue()">退回未发 (${unsentN})</button>`:''}`}<b id=number></b></article><div id=cards class=grid></div>`;bindDegree();showJobs()}
  if(p===2){boardScreen()}
  if(p===3){userCenterScreen()}
 }
@@ -368,14 +384,14 @@ function boardScreen(){
    <b class=push style="font-size:12.5px;color:var(--accent)">${esc(j.pay||'')}</b>
   </div>
   <h4>${esc(j.title)}</h4>
-  <small class=kbMeta>${esc(j.company)}${j.city?' · '+esc(j.city):''}</small>
+  <small class=kbMeta>${sourceLabel(j)} · ${esc(j.company)}${j.city?' · '+esc(j.city):''}</small>
   ${j.memo?`<p class=kbMemo>${esc(j.memo)}</p>`:''}
   <div class=kbBtns>
    ${(nextActions[lane]||[]).map(([target,label],idx)=>`<button type=button class="${idx===0?'on':''}" data-move="${esc(target)}">${label}</button>`).join('')}
   </div>
   <div class="row kbFoot">
    <button type=button data-edit="${i}">详情/备注</button>
-   <button type=button onclick="host('messages')">消息 ↗</button>
+   ${jobSource(j)==='boss'?`<button type=button onclick="host('messages')">消息 ↗</button>`:''}
    ${jobURL(j)?`<a href="${esc(jobURL(j))}" target="_blank">原岗 ↗</a>`:''}
   </div>
  </article>`
@@ -384,8 +400,8 @@ function boardScreen(){
   <div class=row style="flex-wrap:wrap;gap:10px">
    <div><h2 style="margin:0">求职跟进看板</h2><small>只展示已沟通和跟进中的岗位（不混入未投递的收录池），支持一键推进阶段或拖拽换列。</small></div>
    <div class="row push" style="gap:8px;flex-wrap:wrap">
-    <button type=button onclick="host('messages')">打开官网消息 ↗</button>
-    <button type=button onclick="render(6)">待沟通清单</button>
+    <button type=button onclick="host(isZL()?'zlMessages':'messages')">${isZL()?'打开智联投递进度 ↗':'打开 BOSS 消息 ↗'}</button>
+    <button type=button onclick="render(6)">${isZL()?'智联待投递':'待沟通清单'}</button>
    </div>
   </div>
   <div class=kbFunnel>
@@ -438,26 +454,27 @@ function userCenterScreen(tab=userTab){
  const contacted=db.jobs.filter(j=>['仅默认招呼','自行发送','已有沟通','页面显示自定义消息'].includes(contactStatus(j))).length
  const drafted=db.jobs.filter(j=>j.msg&&j.msg.trim()).length
  const missingDrafts=queued.filter(j=>!j.msg||!j.msg.trim()).length
+ const activeWho=isZL()?zlWho:who
  main.innerHTML=`
  <article class=ucHero>
   <div class=ucHead>
    <div class=ucIdent>
-    <div class="ucAvatar${who?' on':''}">${avatarMarkup(who?Array.from(who.trim())[0]:'我')}</div>
+    <div class="ucAvatar${activeWho?' on':''}">${avatarMarkup(activeWho?Array.from(activeWho.trim())[0]:'我',isZL()?'zl':'boss')}</div>
     <div>
-     <div class=row style="gap:8px"><h2>${esc(who||'本机用户档案')}</h2><span class="ucPill${who?' ok':''}">${who?'BOSS 已绑定':'未连接 BOSS'}</span></div>
+     <div class=row style="gap:8px"><h2>${esc(activeWho||'本机用户档案')}</h2><span class="ucPill${activeWho?' ok':''}">${isZL()?(zlWho?'智联已绑定':'未连接智联'):(who?'BOSS 已绑定':'未连接 BOSS')}</span></div>
      <small>意向：${esc(db.kind)} · ${esc(db.role||'不限方向')} · ${esc(db.city||'全国')}</small>
     </div>
    </div>
    <div class=row style="gap:8px;flex-wrap:wrap">
     <button type=button id=pageBackBtn onclick="goPrevPage()" ${navHistory.length?'':'hidden'}>${navHistory.length?'← 返回'+esc(navHistory.at(-1).label):'← 返回上一页'}</button>
-    ${who?'':'<button type=button class=on onclick="host(\'login\')">登录 BOSS</button><button type=button onclick="host(\'confirm\')">确认账号</button>'}
+    ${activeWho?'':(isZL()?'<button type=button class=on onclick="host(\'zlLogin\')">登录智联</button><button type=button onclick="host(\'zlConfirm\')">确认账号</button>':'<button type=button class=on onclick="host(\'login\')">登录 BOSS</button><button type=button onclick="host(\'confirm\')">确认账号</button>')}
     <button type=button onclick="host('switch')">切换档案</button>
     <button type=button id=ucBackup>导出备份</button>
    </div>
   </div>
   <div class=ucStats>
-   <div><span>已收录岗位</span><b>${db.jobs.length}</b></div>
-   <div><span>待沟通清单</span><b>${queued.length}</b></div>
+   <div><span>已收录岗位</span><b>${currentJobs().length}</b></div>
+   <div><span>${isZL()?'智联待投递':'待沟通清单'}</span><b>${isZL()?zlPending().length:queued.length}</b></div>
    <div><span>已沟通</span><b>${contacted}</b></div>
    <div><span>已备话术</span><b>${drafted}</b></div>
    <div><span>启用经历</span><b>${enabled.length}<small>/${allExp.length}</small></b></div>
@@ -524,7 +541,7 @@ function userCenterScreen(tab=userTab){
     <div><h3>一键为待沟通清单生成专属话术</h3><small>按你的个人画像、启用经历和当前全局 Agent 风格，为待沟通岗位逐家匹配最合适的经历并生成不重复的话术。</small></div>
     <div class="row push" style="gap:8px">
      <button type=button class=on id=batchGenBtn>一键生成待沟通话术</button>
-     <button type=button onclick="render(6)">去待沟通清单 →</button>
+     <button type=button onclick="choosePlatform('boss',6)">去待沟通清单 →</button>
     </div>
    </div>
    <p class=muted style="margin:8px 0 0;font-size:12.5px">当前全局风格：<b id=batchTonePreview>${esc(tone())}</b></p>
@@ -536,7 +553,7 @@ function userCenterScreen(tab=userTab){
   </article>
   <article>
    <div class=row><h3>后台持续自动写消息</h3><i class=push id=autoState></i></div>
-   <p>开启后，每次在 BOSS 浏览收录新岗位，自动为符合当前意向的岗位生成草稿（每次最多 5 条）。仅保存本机草稿，不自动发送。</p>
+   <p>开启后，每次浏览收录新岗位，自动为符合当前意向的岗位生成草稿（每次最多 5 条）。仅保存本机草稿，不自动发送。</p>
    <div class=row><button class=on id=toggleAI></button><button onclick="render(1)">查看岗位库</button></div>
    <p id=autoInfo></p><div id=autoPreview></div>
   </article>

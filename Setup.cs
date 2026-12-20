@@ -9,12 +9,12 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("拾岗 安装程序")]
 [assembly: System.Reflection.AssemblyProduct("拾岗 Shigang")]
-[assembly: System.Reflection.AssemblyVersion("1.4.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.1.0")]
 
 class SetupForm : Form {
  const string AppName = "拾岗";
- const string AppVersion = "1.4.2";
+ const string AppVersion = "1.5.1";
  const string RegUninstall = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shigang";
  TextBox pathBox;
  CheckBox cbDesktop, cbStartMenu, cbLaunch;

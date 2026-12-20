@@ -15,6 +15,26 @@ async resume=>{
  click('#skip')
  const job=(n,title='硬件实习生')=>({title,note:'实习',city:'测试城市',company:'虚构企业'+n,link:'https://www.zhipin.com/job_detail/test'+n+'.html'})
  if(!resume){
+  choosePlatform('zl')
+  zlWho='测试智联账号'
+  assert(isZL()&&$('#searchNow').innerText.includes('智联')&&!$('#begin'),'Zhaopin home')
+  const testLink='https://www.zhaopin.com/jobdetail/CC111J222.htm'
+  host('job:'+testLink)
+  for(let n=0;n<40&&window.checkedURL!==testLink;n++)await new Promise(r=>setTimeout(r,25))
+  assert(window.checkedURL===testLink,'Zhaopin native link')
+  window.checkedURL=null
+  render(1)
+  collect([{...job(1),link:testLink},{...job(2),link:'https://www.zhaopin.com/jobdetail/CC222J333.htm'}])
+  click('#quickApply')
+  for(let n=0;n<50&&!$('#zlConfirm');n++)await new Promise(r=>setTimeout(r,25))
+  assert(window.checkedBatch?.batchAction==='zlReview'&&window.checkedBatch.jobs.length===2&&dlg.open,'Zhaopin review')
+  window.checkedBatch=null
+  click('.zlPick');click('#zlConfirm')
+  for(let n=0;n<50&&(!window.checkedBatch||batchWorking);n++)await new Promise(r=>setTimeout(r,25))
+  assert(window.checkedBatch?.batchAction==='zlSend'&&window.checkedBatch.jobs.length===1&&window.checkedBatch.jobs[0].link!==testLink,'Zhaopin final approval')
+  assert(zlPending().length===2&&pendingJobs().length===0,'separate platform queues')
+  window.checkedBatch=null;dlg.close();db.jobs=[];delete db.zlSummary;render(0)
+  choosePlatform('boss')
   click('#begin')
   assert(page===1,'home route')
   collect([job(30,'财务助理实习生'),job(31,'文物修复师实习生'),job(32,'软件开发实习生')])

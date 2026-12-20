@@ -27,13 +27,27 @@ function bossURL(q,kind,city=cityChoices(db.city)[0]){
  const term=[q,suffix].filter(Boolean).join(' ')
  return 'https://www.zhipin.com/web/geek/jobs?query='+encodeURIComponent(term)+'&city='+code
 }
+const zlCities=new Map(Object.entries(ZHAOPIN_CITIES))
+function isZL(){return db.platform==='zl'}
+function platformName(){return isZL()?'智联招聘':'BOSS'}
+function needsCityChoice(city){return isZL()&&!zlCities.has(cityName(city))}
+// Zhaopin search paths use base32hex encoding of UTF-16BE code units.
+function zlKeyword(term){
+ const bits=term.split('').map(c=>c.charCodeAt(0).toString(2).padStart(16,'0')).join('')
+ return (bits.match(/.{1,5}/g)||[]).map(v=>parseInt(v.padEnd(5,'0'),2).toString(32)).join('').toUpperCase()
+}
+function searchURL(q,kind,city){
+ if(!isZL())return bossURL(q,kind,city)
+ const term=[q,['实习','兼职'].includes(kind)&&!String(q||'').includes(kind)?kind:''].filter(Boolean).join(' ')
+ return 'https://www.zhaopin.com/sou/jl'+(zlCities.get(cityName(city))||zlCities.get('全国'))+'/'+(term?'kw'+zlKeyword(term)+'/':'')
+}
 function searchChoices(role,places,kind){
  const qs=[...new Set(String(role||'').split(/[,，、;；/／|\n]+/).map(x=>x.trim()).filter(Boolean))]
  if(!qs.length)qs.push('')
- return cityChoices(places).map(city=>({city,links:qs.map(q=>({url:bossURL(q,kind,city),label:q||'全部职位'}))}))
+ return cityChoices(places).map(city=>({city,links:qs.map(q=>({url:searchURL(q,kind,city),label:q||'全部职位'}))}))
 }
 function searchLinks(rows){
- return rows.map(({city,links})=>`<div class="row searchChoices"><b>${esc(city)}</b>${links[0].url?links.map(x=>`<a target="_blank" href="${esc(x.url)}" onclick="if(dlg.open)dlg.close()">${esc(x.label)} ↗</a>`).join(''):'<small>未识别城市，请填写所在城市全名，区县请在官网筛选。</small>'}</div>`).join('')
+ return rows.map(({city,links})=>`<div class="row searchChoices"><b>${esc(city)}</b>${needsCityChoice(city)?'<small>先搜全国，请在智联选择城市</small>':''}${links[0].url?links.map(x=>`<a target="_blank" href="${esc(x.url)}" onclick="if(dlg.open)dlg.close()">${esc(x.label)} ↗</a>`).join(''):'<small>未识别城市，请填写所在城市全名，区县请在官网筛选。</small>'}</div>`).join('')
 }
 function expandQueryTerms(terms){
  const out=[],seen=new Set()
@@ -96,16 +110,19 @@ function parseSearchIntent(raw,fallbackCity=db.city,fallbackKind=db.kind){
    hadMeta=true
   }
  }
- const cleaned=text
+ if(text.includes('全国')){cities.push('全国');text=text.replaceAll('全国',' ');hadMeta=true}
+ const cleaned=text.trim()
   .replace(/^(?:我想找|想找|帮我找|帮我搜|搜索|找一下|请问有没有|求推荐|意向是?)+/g,' ')
-  .replace(/(?:相关的?|方向的?|专业的?|岗位|职位|工作|的公司|都可以|优先|或者|以及|还有|和|的)/g,' ')
+  .replace(/(?:相关的?|方向的?|专业的?|岗位|职位|的公司|都可以|优先|或者|以及|还有|^的|\s的)/g,' ')
   .trim()
  const terms=[...new Set(cleaned.split(/[,，、;；/／|\s\n]+/).map(s=>s.trim()).filter(s=>s&&!genericTitle.test(s)))]
+ const phrases=cleaned.split(/[,，、;；/／|\n]+/).map(s=>s.trim().replace(/\s+/g,' ')).filter(Boolean)
  const expanded=expandQueryTerms(terms)
  const resolvedCities=cities.length?[...new Set(cities)]:cityChoices(fallbackCity)
  return {
   raw:String(raw||'').trim(),
   terms,
+  phrases:[...new Set(phrases)],
   recommended:expanded.terms,
   cities:resolvedCities,
   kind,
@@ -145,17 +162,20 @@ function findBoss(useSaved=false){
  const rawKind=home?$('#kind').value:db.kind
  const rawCity=home?$('#city').value:db.city
  const parsed=parseSearchIntent(rawRole,rawCity,rawKind)
- const queries=parsed.recommended.length?parsed.recommended:(parsed.terms.length?parsed.terms:[''])
+ const originals=parsed.phrases.length?parsed.phrases:(!parsed.expanded&&parsed.raw?[parsed.raw]:[''])
+ const queries=[...new Set([...originals,...parsed.terms,...parsed.recommended])]
  if(!parsed.expanded&&parsed.cities.length===1&&queries.length===1){
-  const url=bossURL(queries[0],parsed.kind,parsed.cities[0])
-  if(url)return window.open(url,'_blank')
+  const url=searchURL(queries[0],parsed.kind,parsed.cities[0])
+  if(url&&!needsCityChoice(parsed.cities[0]))return window.open(url,'_blank')
  }
  const profileTerms=profileSearchTerms().filter(t=>!queries.some(q=>compactSearch(q)===compactSearch(t))).slice(0,6)
- const primaryRows=parsed.cities.map(city=>({city,links:queries.slice(0,8).map(q=>({url:bossURL(q,parsed.kind,city),label:q||'全部职位'}))}))
- const profileRows=profileTerms.length?parsed.cities.slice(0,2).map(city=>({city,links:profileTerms.map(q=>({url:bossURL(q,parsed.kind,city),label:q}))})):[]
- const directUrl=parsed.raw?bossURL(parsed.raw,parsed.kind,parsed.cities[0]):''
- modal('智能检索 · BOSS 高命中岗位词',`
-  <p class=muted style="margin:-4px 0 10px">BOSS 官网是字面关键词搜索，直接搜专业名或长句往往结果很少。已自动拆成更易命中的标准岗位词（点任一词直接打开官网）：</p>
+ const originalRows=parsed.cities.map(city=>({city,links:originals.map(q=>({url:searchURL(q,parsed.kind,city),label:q||'全部职位'}))}))
+ const extras=queries.slice(originals.length,originals.length+8)
+ const primaryRows=parsed.cities.map(city=>({city,links:extras.map(q=>({url:searchURL(q,parsed.kind,city),label:q||'全部职位'}))}))
+ const profileRows=profileTerms.length?parsed.cities.slice(0,2).map(city=>({city,links:profileTerms.map(q=>({url:searchURL(q,parsed.kind,city),label:q}))})):[]
+ const directUrl=parsed.raw?searchURL(parsed.raw,parsed.kind,parsed.cities[0]):''
+ modal(platformName()+' · 选择搜索词',`
+  <p class=muted style="margin:-4px 0 10px">点击词条打开官网。学历、排除词等条件同步后在本地筛选。</p>
   <div class=row style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
    <span class="ucPill ok">城市：${esc(parsed.cities.join(' / '))}</span>
    <span class=ucPill>类型：${esc(parsed.kind)}</span>
@@ -164,15 +184,16 @@ function findBoss(useSaved=false){
    <button type=button id=aiExpandSearch class=on style="padding:4px 12px;font-size:12px">AI 按个人经历推荐词</button>
   </div>
   <div id=smartSearchBody>
-   <b style="font-size:13px;color:var(--ink)">推荐岗位搜索词</b>
-   ${searchLinks(primaryRows)}
+   <b style="font-size:13px;color:var(--ink)">按输入的岗位搜索</b>
+   ${searchLinks(originalRows)}
+   ${extras.length?'<b>相关岗位词</b>'+searchLinks(primaryRows):''}
    ${profileRows.length?`<b style="display:block;margin-top:12px;font-size:13px;color:var(--ink)">结合你用户中心技能/经历的延伸词</b>${searchLinks(profileRows)}`:''}
   </div>
   <div id=aiSearchOut style="margin-top:10px"></div>
   ${directUrl&&parsed.raw!==queries[0]?`<div class=row style="margin-top:12px;padding-top:10px;border-top:1px solid #e6eef2"><small class=muted>要搜具体公司名？</small><a target="_blank" href="${esc(directUrl)}" onclick="dlg.close()" style="padding:5px 11px;font-size:12.5px">仍按原词「${esc(parsed.raw.slice(0,20))}」直搜 ↗</a></div>`:''}
  `)
  $('#syncIntent').onclick=()=>{
-  if(parsed.recommended.length)db.role=parsed.recommended.slice(0,5).join('，')
+  if(parsed.phrases.length)db.role=parsed.phrases.join('，')
   if(parsed.cities.length)db.city=parsed.cities.join('，')
   db.kind=parsed.kind
   if(parsed.excludes.length)db.exclude=[...new Set([...words(db.exclude||''),...parsed.excludes])].join('，')
@@ -182,10 +203,10 @@ function findBoss(useSaved=false){
  }
  $('#aiExpandSearch').onclick=async e=>{
   const btn=e.currentTarget,out=$('#aiSearchOut')
-  btn.disabled=true;out.innerHTML='<small class=muted>AI 正在结合你的画像、经历与输入生成精准 BOSS 搜索词…</small>'
+  btn.disabled=true;out.innerHTML='<small class=muted>AI 正在结合你的画像、经历与输入生成岗位搜索词…</small>'
   try{
    const recs=await recommendSearchTermsWithAI(parsed.raw||db.role)
-   const rows=parsed.cities.slice(0,2).map(city=>({city,links:recs.map(r=>({url:bossURL(r.term,parsed.kind,city),label:r.term}))}))
+   const rows=parsed.cities.slice(0,2).map(city=>({city,links:recs.map(r=>({url:searchURL(r.term,parsed.kind,city),label:r.term}))}))
    out.innerHTML='<b style="font-size:13px;color:var(--accent-ink)">AI 定制高匹配搜索词</b>'+searchLinks(rows)+'<div style="margin-top:6px">'+recs.map(r=>`<small style="display:block;color:var(--muted)">• <b>${esc(r.term)}</b>：${esc(r.reason)}</small>`).join('')+'</div>'
   }catch(err){out.innerHTML='<small style="color:#a84912">'+esc(err.message)+'</small>'}finally{btn.disabled=false}
  }

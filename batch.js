@@ -8,7 +8,7 @@ function approvedJob(t){
 }
 function batchLocal(t,stage){
  const j=approvedJob(t)
- if(!j)return false
+ if(!j||jobSource(j)!=='boss')return false
  if(stage==='已确认自定义消息'||(j.state==='结果未知'&&['已跳过','已有沟通','岗位已关闭','撤销占位'].includes(stage))){
   if(reservedJob!==j||j.state!=='结果未知'||j.msg!==t.msg)return false
   result(j.link,stage==='撤销占位'?'待沟通':stage)

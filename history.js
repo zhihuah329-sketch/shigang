@@ -1,5 +1,7 @@
 let historyFilter='全部记录',historyQuery=''
 function jobURL(j){
+ const zl=String(j.link||'').match(/^https:\/\/(?:www\.zhaopin\.com\/jobdetail|jobs\.zhaopin\.com)\/([\w-]+)\.html?(?=[?#]|$)/)
+ if(zl)return 'https://www.zhaopin.com/jobdetail/'+zl[1]+'.htm'
  const m=String(j.link||'').match(/^https:\/\/www\.zhipin\.com\/job_detail\/[\w~-]+\.html(?=[?#]|$)/)
  return m?.[0]||''
 }
@@ -14,18 +16,20 @@ function contactStatus(j){
  if(j.state==='已确认自定义消息')return '页面显示自定义消息'
  if(j.state==='自行发送')return '自行发送'
  if(['已有沟通','已沟通'].includes(j.state)||j.cardContacted||/(?:^|\s)(?:已沟通|继续沟通)(?:\s|$)/.test(j.note||''))return '已有沟通'
+ if(j.state==='待投递')return '待投递'
  if(j.state==='待沟通')return '待沟通'
  if(['待确认','已跳过','岗位已关闭','官网沟通按钮不可用'].includes(j.state))return '未操作'
  if(['笔试','面试','Offer','已结束','已投递'].includes(j.state))return '后续跟进'
  return '结果未知'
 }
 function deliveryKind(j){
+ if(j.zlReceipt)return '智联已投递'
  if(j.resumeNote==='已发送简历'||j.sentAt)return '附件已发'
  if(j.state==='已投递'||j.markedAt)return '手动标记'
  const status=contactStatus(j)
  return j.state==='待确认'&&status==='未操作'?'':status
 }
-function countedSubmission(j){return ['附件已发','手动标记'].includes(deliveryKind(j))}
+function countedSubmission(j){return ['附件已发','手动标记','智联已投递'].includes(deliveryKind(j))}
 function locked(j){return !['已跳过','官网沟通按钮不可用'].includes(j.state)&&!!deliveryKind(j)}
 function unsentState(j){return ['待沟通','已跳过','官网沟通按钮不可用'].includes(j.state)}
 function canReselect(j){
@@ -62,7 +66,7 @@ function addQueue(ids){
  withFirmLocks(()=>{
   for(const i of ids){
    const j=db.jobs[i]
-   if(!j)continue
+   if(!j||jobSource(j)!=='boss')continue
    const key=normalize(j.company||''),url=jobURL(j)
    if((!selectable(j)&&!canReselect(j))||firms.has(key)||urls.has(url)){
     excluded.push(j.company+' · '+(blocked(j,true)||'已有记录或重复岗位'));continue
@@ -168,7 +172,7 @@ function draftFor(j){
 function batchPreview(){
  const list=pendingJobs().filter(j=>j.state==='待沟通')
  modal('批次预览 · '+list.length+' 家',`<p>草稿修改自动保存。返回后点「去确认发送」即可查看最终名单。</p>
- ${list.map(j=>`<article><b>${esc(j.company)} · ${esc(j.title)}</b>
+ ${list.map(j=>`<article><b>${sourceLabel(j)} · ${esc(j.company)} · ${esc(j.title)}</b>
  <p>${esc(j.city)} · ${esc(educationOf(j))}</p>
  <textarea maxlength=500 aria-label="沟通草稿">${esc(draftFor(j))}</textarea>
  <button>移出本批</button></article>`).join('')}
@@ -184,7 +188,7 @@ function batchPreview(){
 function queueScreen(){
  const todo=pendingJobs(),j=todo[0]
  const unsentCount=db.jobs.filter(x=>x.state==='待沟通').length
- main.innerHTML=`<article><div class=row><h2>待沟通清单 · ${todo.length}</h2><button class=push onclick="render(1)">添加岗位</button>${unsentCount?'<button id=releaseAll type=button>全部退回岗位库 ('+unsentCount+')</button>':''}<button onclick="render(5)">沟通记录</button></div>
+ main.innerHTML=`<article><div class=row><h2>BOSS 待沟通清单 · ${todo.length}</h2><button class=push onclick="render(1)">添加岗位</button>${unsentCount?'<button id=releaseAll type=button>全部退回岗位库 ('+unsentCount+')</button>':''}<button onclick="render(5)">沟通记录</button></div>
  ${degreeControl()}<div class=row><button id=reviewNow class=on onclick="openReview()">去确认发送 →</button><button id=previewList>预览 / 编辑本批</button></div><small>直接查看名单和话术。确认后每次只打开一家，核对通过就发，不符合就跳过。未发送的岗位随时可退回岗位库重新选择。</small></article>`
  bindDegree()
  if($('#releaseAll'))$('#releaseAll').onclick=()=>{if(confirm('将 '+unsentCount+' 家尚未发送的岗位全部退回岗位库重新选择？'))releaseQueue()}
@@ -239,7 +243,7 @@ function queueScreen(){
  }
 }
 function historyScreen(){
- main.innerHTML=`<article><div class=row><h2>沟通记录</h2><button class=push onclick="host('inspect')">查看上次页面</button><button onclick="host('messages')">官网消息 ↗</button></div>
+ main.innerHTML=`<article><div class=row><h2>${isZL()?'投递与沟通记录':'沟通记录'}</h2><button class=push onclick="host('inspect')">查看上次页面</button><button onclick="host(isZL()?'zlMessages':'messages')">${isZL()?'智联投递进度 ↗':'BOSS 消息 ↗'}</button></div>
  <small>自行发送由本人核对后标记。仅默认招呼、结果未知和已有沟通不会重新入队。</small>
  <div id=lastRun></div><div id=deliveryTabs class=row></div>
  <input id=historySearch placeholder="搜索公司、职位或城市" style="width:100%;margin-top:14px"></article><div id=deliveryRows></div>`
@@ -252,7 +256,8 @@ function drawHistory(){
  const all=db.jobs.map((j,i)=>({j,i,type:deliveryKind(j)})).filter(x=>x.type)
  all.sort((a,b)=>(b.j.updatedAt||0)-(a.j.updatedAt||0)||b.i-a.i)
  $('#lastRun').textContent=''
- if(db.batchSummary)$('#lastRun').innerHTML='<details><summary>最近一次批次结果</summary><pre>'+esc(db.batchSummary)+'</pre></details>'
+ if(db.zlSummary)$('#lastRun').innerHTML='<details><summary>最近一次智联投递结果</summary><pre>'+esc(db.zlSummary)+'</pre></details>'
+ if(db.batchSummary)$('#lastRun').innerHTML+='<details><summary>最近一次 BOSS 批次结果</summary><pre>'+esc(db.batchSummary)+'</pre></details>'
  if(db.lastRun){
   const old=document.createElement('details')
   old.innerHTML='<summary>上次旧版记录</summary><p>'+esc(db.lastRun)+'</p>'
@@ -269,9 +274,9 @@ function drawHistory(){
   b.onclick=()=>{historyFilter=label;drawHistory()};tabs.append(b)
  }
  const rows=all.filter(({j,type})=>(historyFilter==='全部记录'||type===historyFilter)&&textSearch(j,historyQuery))
- $('#deliveryRows').innerHTML=rows.map(({j,i,type})=>`<article><div class=row><b>${esc(j.company)} · ${esc(j.title)}</b><small>${esc(j.city)}</small><strong class=push>${type}</strong></div>
+ $('#deliveryRows').innerHTML=rows.map(({j,i,type})=>`<article><div class=row><b>${sourceLabel(j)} · ${esc(j.company)} · ${esc(j.title)}</b><small>${esc(j.city)}</small><strong class=push>${type}</strong></div>
  <p>${esc(j.state)} · ${esc(j.resumeNote||'无附件发送记录')}</p><small>${esc(j.log?.at(-1)||'')}</small>
  <div class=row><button onclick="edit(${i})">详情与记录</button>${jobURL(j)?'<a target="_blank" href="'+esc(jobURL(j))+'">查看原岗 ↗</a>':''}
- ${['结果未知','待核对','仅默认招呼','已有沟通'].includes(type)?verifyButtons(i):''}
+ ${jobSource(j)==='boss'&&['结果未知','待核对','仅默认招呼','已有沟通'].includes(type)?verifyButtons(i):''}
  ${['已跳过','官网沟通按钮不可用','待沟通'].includes(j.state)?'<button onclick="result(db.jobs['+i+'].link,\'待确认\')">恢复到岗位库</button>':''}</div></article>`).join('')||'<article>没有符合条件的记录。</article>'
 }

@@ -282,7 +282,7 @@ async function pumpDrafts(){
  writing=true
  try{
   while(session===draftSession){
-   const jobs=db.jobs.filter(j=>eligible(j)&&!j.msg).slice(0,5)
+   const jobs=currentJobs().filter(j=>eligible(j)&&!j.msg).slice(0,5)
    if(!jobs.length)break
    drawDrafts()
    const items=jobs.map(j=>inputs(j,db.jobs.indexOf(j)))
