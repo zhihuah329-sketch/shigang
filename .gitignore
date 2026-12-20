@@ -1,0 +1,16 @@
+# Dependencies & Build Outputs
+node_modules/
+release/
+archives/
+dist/
+installer/
+agent-dist/
+*.zip
+*.log
+
+# Local user data / secrets (never commit!)
+.env
+*.local
+account.txt
+last.txt
+ShigangStudio/

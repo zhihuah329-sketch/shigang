@@ -1,0 +1,17 @@
+{
+  "name": "shigang-desktop",
+  "version": "1.4.2",
+  "description": "开源 Windows 桌面求职工作台（本地职位收录、智能检索、个人经历管理、AI 话术定制与逐批确认沟通）",
+  "license": "MIT",
+  "scripts": {
+    "test": "node build.cjs",
+    "build": "powershell -ExecutionPolicy Bypass -File ./build.ps1",
+    "build:setup": "powershell -ExecutionPolicy Bypass -File ./build-setup.ps1",
+    "test:release": "powershell -ExecutionPolicy Bypass -File ./test-release.ps1"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.0",
+    "jszip": "^3.10.1",
+    "pdfjs-dist": "^4.7.76"
+  }
+}
