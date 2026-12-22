@@ -56,13 +56,44 @@
    return '等待：已点击继续沟通，正在打开聊天窗口'
   }
  }
+ const genericCompany=/^(?:科技|电子|信息|网络|软件|智能|自动化|技术|机械|实业|贸易|文化|传媒|教育|咨询|服务|管理|投资|金融|医疗|生物|工程|制造|设备|工业|能源|汽车|材料|环保|通信|物流|电商|控股|集团|有限|股份|责任|公司|招聘|人事|经理|主管|总监|HR)$/i
+ const coreCompany=v=>clean(v).replace(/(?:有限责任|股份有限|集团有限|有限)?公司$/,'')
+ const employerMatches=(raw,target)=>{
+  const cTarget=clean(target),coreT=coreCompany(target)
+  if(!cTarget)return false
+  const cRaw=clean(raw),head=String(raw||'').split(/[·丨|]/)[0].trim()
+  if(cRaw===cTarget||head===target||head.endsWith(' '+target)||head.endsWith('\n'+target))return true
+  const chunks=String(raw||'').split(/[·丨|\n/／]+/).map(s=>s.trim()).filter(Boolean)
+  const segs=[...chunks,...chunks.flatMap(s=>s.split(/\s+/)).filter(Boolean)]
+  for(const seg of segs){
+   const cSeg=clean(seg),coreS=coreCompany(seg)
+   if(cSeg===cTarget)return true
+   if(coreS.length>=2&&coreS===coreT&&!genericCompany.test(coreS))return true
+   if(coreS.length>=3&&coreT.length>=3&&!genericCompany.test(coreS)&&(coreT.includes(coreS)||coreS.includes(coreT)))return true
+  }
+  return center&&cRaw.length<=cTarget.length+36&&(cRaw.includes(cTarget)||(coreT.length>=4&&!genericCompany.test(coreT)&&cRaw.includes(coreT)))
+ }
+ const titleMatches=(el,target)=>{
+  const t=clean(target)
+  if(!t)return false
+  for(const raw of [text(el),el.title]){
+   const s=clean(raw).replace(/^(?:沟通职位|当前职位|职位)[:：]?/,'')
+   if(!s)continue
+   if(s===t)return true
+   if(t.length>=4&&s.startsWith(t)&&s.length<=t.length+24)return true
+   if(t.length>=4&&s.includes(t)&&s.length<=t.length+28)return true
+   const cut=s.match(/^(.{4,}?)\.{3,}(?:[\d\-Kk万千元薪·\s].*)?$/)
+   if(cut&&t.startsWith(cut[1]))return true
+  }
+  return false
+ }
  const roots=center?[]:visible(document,'.chat-dialog,.chat-conversation,.chat-window,.chat-im-dialog,[role="dialog"],.dialog-wrap,.dialog-container,.chat-container')
  // Keep the conversation boundary below the contact list and job recommendations.
  for(const field of visible(document,center?'#chat-input,.chat-input,[contenteditable="true"],textarea':'textarea,[contenteditable="true"]')){
   for(let p=field.parentElement;p&&p!==document.body;p=p.parentElement){
    if(p.querySelector('h1,.job-banner,.recommend-job,.friend-list,.contact-list'))break
    if(!visible(p,'button,a,span,div').some(x=>clean(text(x))==='发送'))continue
-   if(center?visible(p,'span,b,a,strong,p,div').some(x=>{const s=clean(text(x)),t=clean(job.title);return s===t||clean(x.title)===t||(t.length>=4&&s.startsWith(t)&&s.length<=t.length+20)}):hasGreeting(p)){
+   if(center?visible(p,'span,b,a,strong,p,div,h1,h2,h3,h4,h5').some(x=>!x.closest('textarea,[contenteditable],.message-item,.chat-message-item,li')&&titleMatches(x,job.title)):hasGreeting(p)){
     if(!roots.includes(p))roots.push(p)
     break
    }
@@ -85,16 +116,15 @@
   const parts=visible(box,'h1,h2,h3,h4,h5,span,b,a,strong,p,div').filter(x=>!x.closest('textarea,[contenteditable],.message-item,.chat-message-item,.recommend-job,li'))
   const exact=value=>parts.some(x=>[text(x),x.title].some(v=>clean(v)===clean(value)))
   const employer=exact(job.company)||parts.some(x=>{
+   const raw=text(x)
+   if(!raw||raw.length>80)return false
+   if(center)return employerMatches(raw,job.company)||(x.title&&employerMatches(x.title,job.company))
    if(!x.matches('h2,h3,h4,h5,.boss-info,.boss-info-attr,.base-info,.chat-header,.chat-title,.chat-top,.chat-user-info,.position-content,[role="heading"]'))return false
-   const raw=text(x),head=raw.split(/[·丨|]/)[0].trim()
-   if(head===job.company||head.endsWith(' '+job.company)||head.endsWith('\n'+job.company))return true
-   const cRaw=clean(raw),cTarget=clean(job.company),cHead=clean(head)
-   if(cHead.length>=4&&(cTarget.includes(cHead)||cHead.includes(cTarget)))return true
-   return center&&cRaw.includes(cTarget)&&cRaw.length<=cTarget.length+32
+   return employerMatches(raw,job.company)
   })
   if(!employer)return false
   if(center){
-   const titleMatch=exact(job.title)||parts.some(x=>{const s=clean(text(x)),t=clean(job.title);return t.length>=4&&s.startsWith(t)&&s.length<=t.length+20})
+   const titleMatch=exact(job.title)||parts.some(x=>titleMatches(x,job.title))
    return titleMatch&&visible(box,'#chat-input,.chat-input,[contenteditable="true"],textarea').length===1
   }
   return exact(job.title)||hasGreeting(box)

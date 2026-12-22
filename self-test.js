@@ -62,7 +62,7 @@ async resume=>{
   assert(dlg.innerText.includes('未联系任何人')&&!$('#realConfirm'),'no recipients')
   dlg.close();window.checkedBatch=null;who='';render(1)
   db.jobs=[];chosen.clear()
-  db.kind='实习';db.role='硬件工程师';db.city='';category='实习'
+  db.broadMode=false;db.kind='实习';db.role='硬件工程师';db.city='';category='实习'
   collect([job(0),job(1,'PCB设计实习生'),job(2,'电路设计实习生'),{...job(3,'研发实习生'),note:'实习 PCB 原理图'},job(4),job(5),job(6),job(7,'硬件经理'),job(0),{...job(0),link:job(9).link}])
   assert(db.jobs.length===8,'dedup')
   db.jobs.forEach((j,i)=>j.education=['本科','本科及以上','学历不限','本科','本科','硕士','博士',''][i])

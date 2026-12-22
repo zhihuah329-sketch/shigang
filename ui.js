@@ -19,7 +19,8 @@ function account(name,avatar){db.platform='boss';if(who!==name)pauseDrafts();who
 function zlAccount(name,avatar){db.platform='zl';zlWho=name;if(avatar)setZlAvatar(avatar);render(0)}
 const words=s=>s.toLowerCase().split(/[,，、\s]+/).filter(Boolean)
 const kinds=['实习','校招','社招','兼职','全职未细分','待核实']
-let category=db.lastFilter?.category||(db.kind==='不限'?'全部':db.kind),onlyMatch=!!db.lastFilter?.onlyMatch
+function isBroad(){return db.broadMode!==false}
+let category=db.lastFilter?.category||(isBroad()||db.kind==='不限'?'全部':db.kind),onlyMatch=!!db.lastFilter?.onlyMatch
 filter=db.lastFilter?.filter||''
 function categoryOf(j){
  const t=j.title+' '+j.note, title=j.title
@@ -34,6 +35,50 @@ function categoryOf(j){
  return '待核实'
 }
 const degrees=['全部学历要求（不筛）','学历不限','大专','本科','硕士','博士','未标注','其他学历']
+const salaryOptions=['','100-150元/天','150-200元/天','200-300元/天','300元/天以上','3-5K','5-8K','8-12K','12-15K','15-20K','20K以上']
+const degreeLevel={'初中':1,'高中以下':1,'中专':2,'中技':2,'中专/中技':2,'高中':2,'大专':3,'专科':3,'本科':4,'硕士':5,'博士':6}
+function parseSalaryK(raw){
+ const s=String(raw||'').replace(/\s+/g,'').toLowerCase()
+ if(!s||/面议/.test(s))return null
+ const day=s.match(/(\d+(?:\.\d+)?)(?:[-~至](\d+(?:\.\d+)?))?元\/天/)
+ if(day){
+  const a=Number(day[1]),b=day[2]?Number(day[2]):(/以上/.test(s)?Infinity:a)
+  return {min:a*21.75/1000,max:b===Infinity?Infinity:b*21.75/1000,daily:true,dMin:a,dMax:b}
+ }
+ const k=s.match(/(\d+(?:\.\d+)?)(?:k)?[-~至](\d+(?:\.\d+)?)k/)
+ if(k)return {min:Number(k[1]),max:Number(k[2])}
+ const kSingle=s.match(/(\d+(?:\.\d+)?)k(以上|以下)?/)
+ if(kSingle){
+  const v=Number(kSingle[1])
+  return kSingle[2]==='以下'?{min:0,max:v}:kSingle[2]==='以上'?{min:v,max:Infinity}:{min:v,max:v}
+ }
+ const cn=s.match(/(\d+(?:\.\d+)?)(千|万)?[-~至](\d+(?:\.\d+)?)(千|万)/)
+ if(cn){
+  const u2=cn[4]==='万'?10:1,u1=cn[2]?(cn[2]==='万'?10:1):u2
+  return {min:Number(cn[1])*u1,max:Number(cn[3])*u2}
+ }
+ const cnSingle=s.match(/(\d+(?:\.\d+)?)(千|万)(以上|以下)?/)
+ if(cnSingle){
+  const v=Number(cnSingle[1])*(cnSingle[2]==='万'?10:1)
+  return cnSingle[3]==='以下'?{min:0,max:v}:cnSingle[3]==='以上'?{min:v,max:Infinity}:{min:v,max:v}
+ }
+ const yuan=s.match(/(\d{3,6})(?:[-~至](\d{3,6}))?元(?:\/月)?/)
+ if(yuan){
+  const a=Number(yuan[1])/1000,b=yuan[2]?Number(yuan[2])/1000:(/以上/.test(s)?Infinity:a)
+  return {min:a,max:b}
+ }
+ return null
+}
+function salaryMatch(j){
+ const wanted=String(db.salary||'').trim()
+ if(!wanted)return true
+ const target=parseSalaryK(wanted)
+ if(!target)return true
+ const actual=parseSalaryK(j.pay||j.note)
+ if(!actual)return isBroad()
+ if(target.daily&&actual.daily)return actual.dMax>=target.dMin&&(target.dMax===Infinity||actual.dMin<=target.dMax)
+ return actual.max>=target.min&&(target.max===Infinity||actual.min<=target.max)
+}
 function educationOf(j){
  const old=String(j.note||'').replaceAll(j.title||'','').replaceAll(j.company||'','')
  const raw=j.education||old.match(/(?:^|\s)(?:学历(?:要求)?[：: ]*|要求学历[：: ]*)(不限|大专|专科|本科|硕士|博士|高中|中专|初中)(及以上|以上)?(?=\s|[，。；]|$)/)?.[0]||''
@@ -44,42 +89,64 @@ function educationOf(j){
 function degreeMatch(j){
  const wanted=db.degree,actual=educationOf(j)
  if(!wanted||wanted===degrees[0])return true
- if(actual==='学历不限')return wanted==='学历不限'||(db.includeAny&&degrees.slice(2,6).includes(wanted))
  const base=actual.replace(/及?以上$/,'').replace(/^专科$/,'大专')
+ if(isBroad()&&degrees.slice(2,6).includes(wanted)){
+  if(actual==='学历不限'||actual==='未标注')return true
+  const req=degreeLevel[base],mine=degreeLevel[wanted]
+  if(req&&mine)return req<=mine
+  return true
+ }
+ if(actual==='学历不限')return wanted==='学历不限'||(db.includeAny&&degrees.slice(2,6).includes(wanted))
  return wanted==='其他学历'?!degrees.includes(base):base===wanted
 }
 function degreeControl(){
- const d=db.degree||degrees[0]
- return `<div class=row style="margin:14px 0"><label>学历要求　<select id=degree>${degrees.map(x=>'<option '+(d===x?'selected':'')+'>'+x+'</option>').join('')}</select></label><label><input id=includeAny type=checkbox ${db.includeAny?'checked':''}> 包含学历不限</label><small>仅筛选已收录岗位，按最低学历匹配。本科含本科及以上，未标注单列。</small></div>`
+ const d=db.degree||degrees[0],sal=String(db.salary||'')
+ const opts=salaryOptions.includes(sal)?salaryOptions:[...salaryOptions,sal]
+ return `<div class=row style="margin:14px 0"><label>学历要求　<select id=degree>${degrees.map(x=>'<option '+(d===x?'selected':'')+'>'+x+'</option>').join('')}</select></label><label><input id=includeAny type=checkbox ${db.includeAny?'checked':''}> 包含学历不限</label><label>薪资预期　<select id=salarySelect title="可选项：不选则不做任何薪资筛选">${opts.map(x=>`<option value="${esc(x)}" ${sal===x?'selected':''}>${x?esc(x):'不限（可选）'}</option>`).join('')}</select></label><small>${isBroad()?'海投模式已开启：向下兼容学历（如本科可投大专/不限/未标注，仅排除硕博）。':'仅筛选已收录岗位，按最低学历匹配。本科含本科及以上，未标注单列。'}</small></div>`
 }
 function bindDegree(){
- const select=$('#degree'),any=$('#includeAny')
+ const select=$('#degree'),any=$('#includeAny'),sal=$('#salarySelect')
  any.disabled=!degrees.slice(2,6).includes(select.value)
- select.onchange=any.onchange=()=>{
+ const applyFilter=()=>{
   any.disabled=!degrees.slice(2,6).includes(select.value)
   db.degree=select.value;db.includeAny=any.checked&&!any.disabled
   if(any.disabled)any.checked=false
+  if(sal)db.salary=sal.value.trim()
   chosen.clear();pauseDrafts();save()
   if(page===1)showJobs()
   else if(page===6)queueScreen()
   else{updateStats();if(!$('#begin'))return;$('#begin').previousElementSibling.querySelector('b').textContent='待沟通清单 · '+pendingJobs().length+' 家';$('#begin').textContent=pendingJobs().length?'继续投递 →':'开始投递 →'}
  }
+ select.onchange=any.onchange=applyFilter
+ if(sal)sal.onchange=applyFilter
 }
 function visibleJob(j){
- return jobSource(j)===(isZL()?'zl':'boss')&&degreeMatch(j)&&(category==='全部'||categoryOf(j)===category)&&(!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city))&&textSearch(j,filter)
+ return jobSource(j)===(isZL()?'zl':'boss')&&degreeMatch(j)&&salaryMatch(j)&&(category==='全部'||categoryOf(j)===category)&&(!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city,j))&&textSearch(j,filter)
 }
 function mismatch(j,manual=false){
  if(!degreeMatch(j))return '学历要求不匹配'
+ if(!salaryMatch(j))return '薪资不符'
  const has=(s,v)=>words(s).some(k=>v.toLowerCase().includes(k))
  if(/已关闭|已下线|停止招聘/.test(j.note))return '已停止招聘'
  if(j.cardContacted||/(?:^|\s)(?:已沟通|继续沟通)(?:\s|$)/.test(j.note||''))return '官网显示已沟通'
- if(db.kind!=='不限'&&categoryOf(j)==='待核实')return '招聘类型不明确'
- if(db.kind!=='不限'&&categoryOf(j)!==db.kind)return '不符合意向 · 仅选'+db.kind
- if(!manual&&!inCity(j.city))return '城市不符'
+ const cat=categoryOf(j)
+ if(db.kind!=='不限'){
+  if(isBroad()){
+   const deniedIntern=/不(?:招|收|接受|考虑|支持|提供|要|限于)?实习|非实习|实习.{0,4}勿|仅全职|只招全职|谢绝实习/.test((j.title||'')+' '+(j.note||''))
+   if(db.kind==='实习'&&(deniedIntern||cat==='兼职'))return '明确不招实习或兼职'
+   if(db.kind==='校招'&&cat==='兼职')return '兼职岗位'
+   if(db.kind==='社招'&&cat==='兼职')return '兼职岗位'
+   if(db.kind==='兼职'&&cat!=='兼职')return '不符合意向 · 仅选兼职'
+  }else{
+   if(cat==='待核实')return '招聘类型不明确'
+   if(cat!==db.kind)return '不符合意向 · 仅选'+db.kind
+  }
+ }
+ if(!manual&&!inCity(j.city,j))return '城市不符'
  if(has(db.exclude,j.title+' '+j.company+' '+j.note))return '命中排除词'
  const fit=relevance(db.role,j)
  if(fit.rank===9)return '职位关键词不符'
- if(!manual&&fit.rank>=3)return fit.label+' · 可手选'
+ if(!manual&&!isBroad()&&fit.rank>=3)return fit.label+' · 可手选'
  return ''
 }
 function match(j){return !mismatch(j)}
@@ -115,7 +182,8 @@ function collect(rows){
   if(!roles.has(key))roles.set(key,i)
  }
  db.jobs.forEach(index)
- for(const j of rows){
+ for(const rawJob of rows){
+  const j=rawJob&&!rawJob.city&&rawJob.cityCode?{...rawJob,city:cityByCode(rawJob.cityCode,jobSource(rawJob))}:rawJob
   if(!jobURL(j)||jobURL(j)!==j.link||!j.title||!j.company)continue
   if(match(j))count++
   const prior=db.jobs[Math.min(links.get(j.link)??Infinity,roles.get(roleKey(j))??Infinity)]
@@ -181,7 +249,7 @@ function selectable(j){return j.state==='待确认'&&!deliveryKind(j)&&!blocked(
 function progressLabel(j){
  if(jobSource(j)==='zl'&&j.state!=='待确认')return j.state
  if(j.state!=='待确认')return contactStatus(j)
- if(selectable(j)&&!inCity(j.city))return (j.city?'其他城市':'城市未标明')+' · 可手选'
+ if(selectable(j)&&!inCity(j.city,j))return (j.city?'其他城市':'城市未标明')+' · 可手选'
  return blocked(j)||relevance(db.role,j).label||(j.msg?'草稿已备好 · 未发送':'已收录 · 未发起沟通')
 }
 function selectBatch(){
@@ -260,12 +328,19 @@ function summary(){
  const rows=db.jobs.filter(visibleJob)
  if($('#number'))$('#number').textContent='显示 '+rows.length+' / '+currentJobs().length+' 岗'+(' · 可选 '+rows.filter(j=>selectable(j)||canReselect(j)).length+' · 可批选 '+new Set(rows.filter(eligible).map(j=>normalize(j.company))).size+' 家 · 已选 '+chosen.size)
 }
+function toggleBroadMode(on){
+ db.broadMode=!!on
+ if(on)category='全部'
+ chosen.clear();pauseDrafts();save()
+ render(page)
+ showStatus(on?'已开启海投宽松模式：自动纳入擦边相关岗、社招/待核实及向下兼容学历':'已切换精准模式：严格按招聘类型、最低学历和核心词筛选')
+}
 function applyLibraryRole(clear=false){
  const role=clear?'':$('#libraryRole').value.trim()
  pauseDrafts()
  db.role=role
  filter='';chosen.clear();onlyMatch=!!role
- category=db.kind==='不限'?'全部':db.kind
+ category=(isBroad()||db.kind==='不限')?'全部':db.kind
  render(1)
  showStatus(role?'已切换职位方向 · '+role:'不限专业和职位方向 · 其他条件保留')
 }
@@ -279,7 +354,7 @@ function pickCategory(k){
 }
 function clearLibraryFilters(all=false){
  filter='';category='全部';onlyMatch=false;chosen.clear()
- if(all){db.degree=degrees[0];db.includeAny=false}
+ if(all){db.degree=degrees[0];db.includeAny=false;db.salary=''}
  save();render(1)
 }
 function emptyLibraryCard(){
@@ -288,9 +363,11 @@ function emptyLibraryCard(){
  const reasons=[]
  const byDegree=jobs.filter(degreeMatch)
  if(byDegree.length<jobs.length)reasons.push('学历筛选「'+esc(db.degree)+'」隐藏了 '+(jobs.length-byDegree.length)+' 岗')
- const byCat=byDegree.filter(j=>category==='全部'||categoryOf(j)===category)
- if(byCat.length<byDegree.length)reasons.push('分类「'+esc(category)+'」隐藏了 '+(byDegree.length-byCat.length)+' 岗')
- const byMatch=byCat.filter(j=>!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city))
+ const bySalary=byDegree.filter(salaryMatch)
+ if(bySalary.length<byDegree.length)reasons.push('薪资预期「'+esc(db.salary)+'」隐藏了 '+(byDegree.length-bySalary.length)+' 岗')
+ const byCat=bySalary.filter(j=>category==='全部'||categoryOf(j)===category)
+ if(byCat.length<bySalary.length)reasons.push('分类「'+esc(category)+'」隐藏了 '+(bySalary.length-byCat.length)+' 岗')
+ const byMatch=byCat.filter(j=>!onlyMatch||match(j)||(selectable(j)||canReselect(j))&&inCity(j.city,j))
  if(byMatch.length<byCat.length)reasons.push('「仅显示符合意向」（意向：'+esc([db.kind,db.role||'不限方向',db.city||'全国'].join(' / '))+'）隐藏了 '+(byCat.length-byMatch.length)+' 岗')
  const byText=byMatch.filter(j=>textSearch(j,filter))
  if(byText.length<byMatch.length)reasons.push('本地筛选词「'+esc(filter)+'」隐藏了 '+(byMatch.length-byText.length)+' 岗')
@@ -303,6 +380,7 @@ function emptyLibraryCard(){
    ${category!=='全部'?'<button type=button onclick="pickCategory(\'全部\')">切换到「全部」分类</button>':''}
    ${filter?'<button type=button onclick="filter=\'\';render(1)">清空本地筛选词</button>':''}
    ${db.degree&&db.degree!==degrees[0]?'<button type=button onclick="db.degree=degrees[0];db.includeAny=false;save();render(1)">改为不限学历</button>':''}
+   ${db.salary?'<button type=button onclick="db.salary=\'\';save();render(1)">改为不限薪资</button>':''}
   </div>
  </article>`
 }
@@ -312,7 +390,7 @@ function showJobs(){
  db.lastFilter={filter,category,onlyMatch};save()
  $('#groups').innerHTML=['全部',...kinds].map(k=>`<button class="${category===k?'on':''}" onclick="pickCategory('${k}')">${k} ${platformJobs.filter(j=>k==='全部'||categoryOf(j)===k).length}</button>`).join('')
  const list=db.jobs.filter(visibleJob)
- $('#cards').innerHTML=list.length?list.map(j=>({j,score:(eligible(j)?0:selectable(j)?10:canReselect(j)?15:30)+(inCity(j.city)?0:10)+relevance(db.role,j).rank-(typeof profileSkillHits==='function'&&profileSkillHits(j).length?1:0)})).sort((a,b)=>a.score-b.score).map(x=>card(x.j)).join(''):emptyLibraryCard()
+ $('#cards').innerHTML=list.length?list.map(j=>({j,score:(eligible(j)?0:selectable(j)?10:canReselect(j)?15:30)+(db.kind!=='不限'&&categoryOf(j)!==db.kind?2:0)+(inCity(j.city,j)?0:10)+relevance(db.role,j).rank-(typeof profileSkillHits==='function'&&profileSkillHits(j).length?1:0)})).sort((a,b)=>a.score-b.score).map(x=>card(x.j)).join(''):emptyLibraryCard()
  summary()
 }
 let renderedOnce=false
@@ -336,21 +414,21 @@ function render(p){
    <div class=secHead><div><h2>求职意向配置</h2><small>多个关键词可用逗号或斜杠分隔，留空不限。</small></div></div>
    <div class=grid>${[['role','职位关键词','任意专业或职位，如 前端、财务、嵌入式'],['city','城市','全国 或 北京，上海，深圳'],['exclude','排除词','如 销售，培训']].map(([k,n,h])=>`<label>${n}<input style="width:100%" id=${k} placeholder="${h}" value="${esc(db[k])}"></label>`).join('')}</div>
    ${degreeControl()}
-   <div class="row kinds"><select hidden id=kind>${['不限','实习','校招','社招','兼职','全职未细分'].map(v=>`<option ${db.kind===v?'selected':''}>${v}</option>`).join('')}</select>${['不限',...kinds.slice(0,-1)].map(v=>`<button class="${db.kind===v?'on':''}" onclick="$('#kind').value=this.textContent;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===this))">${v}</button>`).join('')}</div>
+   <div class="row kinds"><select hidden id=kind>${['不限','实习','校招','社招','兼职','全职未细分'].map(v=>`<option ${db.kind===v?'selected':''}>${v}</option>`).join('')}</select>${['不限',...kinds.slice(0,-1)].map(v=>`<button class="${db.kind===v?'on':''}" onclick="$('#kind').value=this.textContent;this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===this))">${v}</button>`).join('')}<label style="margin-left:auto" title="开启后包含擦边/相关岗、社招/待核实岗及向下兼容学历，大幅增加海投数量"><input type=checkbox ${isBroad()?'checked':''} onchange="toggleBroadMode(this.checked)"> 海投宽松模式（含擦边岗）</label></div>
    <div class=row style="margin-top:14px;gap:8px"><button class=on id=searchNow>保存并搜索 ${platformName()} ↗</button><button id=apply>仅保存条件</button><button onclick="render(3)">用户中心 · 经历与 Agent</button></div>
   </article>
   <article>
-   <div class=secHead><div><h3>按意向快捷检索</h3><small>当前类型 · ${esc(db.kind)}</small></div></div>
+   <div class=secHead><div><h3>按意向快捷检索</h3><small>当前类型 · ${esc(db.kind)}${isBroad()&&db.kind==='实习'?' · 海投含全职':''}</small></div></div>
    ${searchLinks(searchChoices(db.role,db.city,db.kind))}${relatedSearchLinks()}
    ${isZL()?'<div class=guide><span><em>01</em>搜索智联</span><span><em>02</em>浏览列表</span><span><em>03</em>确认投递名单</span><span><em>04</em>记录进度</span></div>':'<div class=guide><span><em>01</em>官网授权登录</span><span><em>02</em>左下角确认账号</span><span><em>03</em>浏览并收录职位</span><span><em>04</em>核对名单并发送</span></div>'}
   </article>
  </div>`
  updateStats()
  bindDegree()
- $('#apply').onclick=()=>{pauseDrafts();scanNote='';for(const k of ['role','city','exclude','kind'])db[k]=$('#'+k).value.trim();category=db.kind==='不限'?'全部':db.kind;filter='';chosen.clear();delete db.lastFilter;save();render(0);$('#apply').textContent='已保存 ✓'}
+ $('#apply').onclick=()=>{pauseDrafts();scanNote='';for(const k of ['role','city','exclude','kind'])db[k]=$('#'+k).value.trim();category=(isBroad()||db.kind==='不限')?'全部':db.kind;filter='';chosen.clear();delete db.lastFilter;save();render(0);$('#apply').textContent='已保存 ✓'}
  $('#searchNow').onclick=()=>{$('#apply').click();findBoss(true)}
  }
- if(p===1){const unsentN=db.jobs.filter(j=>j.state==='待沟通').length;main.innerHTML=`${platformBar()}<article class=filterPanel><div class=filterRow><input id=searchTerm onkeydown="if(event.key===\x27Enter\x27&&!event.isComposing)findBoss()" placeholder="输入专业、技能、岗位或一句话（如：上海 产品实习，不要销售）"><button class=on onclick="findBoss()">搜索${platformName()}</button><a href="${isZL()?'https://www.zhaopin.com/':'https://www.zhipin.com/'}" target="_blank">官网职位分类 ↗</a></div><div class=filterRow><label style="display:flex;align-items:center;gap:8px;flex:1;min-width:260px">职位方向<input id=libraryRole style="flex:1;margin:0" value="${esc(db.role)}" placeholder="任意专业、职位或别称，逗号/斜杠分隔" onkeydown="if(event.key==='Enter'&&!event.isComposing)applyLibraryRole()"></label><button onclick="applyLibraryRole()" id=setRole>应用并保存</button><button id=allRoles onclick="applyLibraryRole(true)">不限专业</button><label style="margin-left:auto"><input id=onlyMatchBox type=checkbox ${onlyMatch?'checked':''} onchange="onlyMatch=this.checked;chosen.clear();showJobs()"> 仅显示符合意向</label></div><div class=filterRow style="flex-direction:column;align-items:stretch;gap:4px">${relatedSearchLinks()}${degreeControl()}<div id=groups></div></div></article><article class=libToolbar><input placeholder="本地筛选（如 上海 前端 -销售）" value="${esc(filter)}" oninput="filter=this.value;chosen.clear();showJobs()">${isZL()?'<button id=quickApply class=on onclick="zlApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="zlAdd([...chosen])">先存清单</button><button onclick="render(6)">待投递清单</button>':`<button id=quickApply class=on onclick="quickApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="addQueue([...chosen])">先存清单</button>${unsentN?`<button type=button onclick="releaseQueue()">退回未发 (${unsentN})</button>`:''}`}<b id=number></b></article><div id=cards class=grid></div>`;bindDegree();showJobs()}
+ if(p===1){const unsentN=db.jobs.filter(j=>j.state==='待沟通').length;main.innerHTML=`${platformBar()}<article class=filterPanel><div class=filterRow><input id=searchTerm onkeydown="if(event.key===\x27Enter\x27&&!event.isComposing)findBoss()" placeholder="输入专业、技能、岗位或一句话（如：上海 产品实习，不要销售）"><button class=on onclick="findBoss()">搜索${platformName()}</button><a href="${isZL()?'https://www.zhaopin.com/':'https://www.zhipin.com/'}" target="_blank">官网职位分类 ↗</a></div><div class=filterRow><label style="display:flex;align-items:center;gap:8px;flex:1;min-width:260px">职位方向<input id=libraryRole style="flex:1;margin:0" value="${esc(db.role)}" placeholder="任意专业、职位或别称，逗号/斜杠分隔" onkeydown="if(event.key==='Enter'&&!event.isComposing)applyLibraryRole()"></label><button onclick="applyLibraryRole()" id=setRole>应用并保存</button><button id=allRoles onclick="applyLibraryRole(true)">不限专业</button><label style="margin-left:auto" title="开启后包含擦边/相关岗、社招/待核实岗及向下兼容学历，大幅增加海投数量"><input id=broadModeBox type=checkbox ${isBroad()?'checked':''} onchange="toggleBroadMode(this.checked)"> 海投宽松（含擦边）</label><label><input id=onlyMatchBox type=checkbox ${onlyMatch?'checked':''} onchange="onlyMatch=this.checked;chosen.clear();showJobs()"> 仅显示符合意向</label></div><div class=filterRow style="flex-direction:column;align-items:stretch;gap:4px">${relatedSearchLinks()}${degreeControl()}<div id=groups></div></div></article><article class=libToolbar><input placeholder="本地筛选（如 上海 前端 -销售）" value="${esc(filter)}" oninput="filter=this.value;chosen.clear();showJobs()">${isZL()?'<button id=quickApply class=on onclick="zlApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="zlAdd([...chosen])">先存清单</button><button onclick="render(6)">待投递清单</button>':`<button id=quickApply class=on onclick="quickApply()">投递匹配岗位 →</button><button onclick="selectBatch()">全选匹配</button><button onclick="chosen.clear();render(1)">取消选择</button><button onclick="addQueue([...chosen])">先存清单</button>${unsentN?`<button type=button onclick="releaseQueue()">退回未发 (${unsentN})</button>`:''}`}<b id=number></b></article><div id=cards class=grid></div>`;bindDegree();showJobs()}
  if(p===2){boardScreen()}
  if(p===3){userCenterScreen()}
 }
@@ -462,7 +540,7 @@ function userCenterScreen(tab=userTab){
     <div class="ucAvatar${activeWho?' on':''}">${avatarMarkup(activeWho?Array.from(activeWho.trim())[0]:'我',isZL()?'zl':'boss')}</div>
     <div>
      <div class=row style="gap:8px"><h2>${esc(activeWho||'本机用户档案')}</h2><span class="ucPill${activeWho?' ok':''}">${isZL()?(zlWho?'智联已绑定':'未连接智联'):(who?'BOSS 已绑定':'未连接 BOSS')}</span></div>
-     <small>意向：${esc(db.kind)} · ${esc(db.role||'不限方向')} · ${esc(db.city||'全国')}</small>
+     <small>意向：${esc(db.kind)} · ${esc(db.role||'不限方向')} · ${esc(db.city||'全国')}${db.salary?' · 期望 '+esc(db.salary):''}</small>
     </div>
    </div>
    <div class=row style="gap:8px;flex-wrap:wrap">

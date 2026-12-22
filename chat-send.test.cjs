@@ -129,5 +129,13 @@ assert.equal(goClicks,1)
 w.history.pushState({},'', '/web/geek/chat')
 body.innerHTML='<div class="friend-list"><div>旧公司 职位已关闭 无法沟通</div></div><div><div class="base-info">张女士 测试公司 · 招聘者</div><span>硬件实习生 150元/天</span><ul><li>23:29送达你好，自定义招呼语</li></ul><div id="chat-input" contenteditable="true"></div><button>发送</button></div>'
 assert.match(check({...job,recruiter:''},'prepare','t4'),/已填写/)
+// Regression: BOSS chat center showing short brand name (without 有限公司) in plain <span> and truncated title with prefix must still match safely, while unrelated companies still fail.
+const shortJob={...job,company:'示例星河科技有限公司',title:'嵌入式软件工程师（Linux车载视觉方向）',recruiter:''}
+body.innerHTML='<div class="chat-pane"><div class="top-bar"><span>张先生 示例星河科技 · HR</span></div><div class="pos-bar"><span>沟通职位：嵌入式软件工程师（Linux... 10-15K</span></div><ul><li>10:20送达Boss您好，我想进一步了解嵌入式软件工程师（Linux车载视觉方向）这个岗位。</li></ul><div id="chat-input" contenteditable="true"></div><button>发送</button></div>'
+assert.match(check(shortJob,'prepare','t6'),/已填写/)
+assert.match(check({...shortJob,company:'其他海豚科技有限公司'},'prepare','t7'),/未核对到对应公司和岗位/)
+body.innerHTML='<div class="chat-pane"><div class="top-bar"><span>星河科技</span></div><div class="pos-bar"><span>嵌入式软件工程师（Linux车载视觉方向）</span></div><ul><li>10:20送达Boss您好，我想进一步了解嵌入式软件工程师（Linux车载视觉方向）这个岗位。</li></ul><div id="chat-input" contenteditable="true"></div><button>发送</button></div>'
+assert.match(check(shortJob,'prepare','t8'),/已填写/)
+assert.match(check({...shortJob,company:'示例科技有限公司'},'prepare','t9'),/未核对到对应公司和岗位/)
 w.close()
 console.log('PASS chat lifecycle')

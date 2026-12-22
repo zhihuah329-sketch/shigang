@@ -47,7 +47,7 @@ run("$('#skipOne').click();render(5)")
 assert.equal(run('pendingJobs().length'),9)
 assert(run("main.textContent.includes('已跳过')"))
 assert(!ui.includes('postMessage([')&&!ui.includes('确认以上全部并发起沟通'))
-run("db.jobs=[];db.role='硬件工程师';db.city='杭州';db.degree='本科';db.exclude='培训';filter='硬件工程师';category='实习';onlyMatch=true;render(1)")
+run("db.jobs=[];db.broadMode=false;db.role='硬件工程师';db.city='杭州';db.degree='本科';db.exclude='培训';filter='硬件工程师';category='实习';onlyMatch=true;render(1)")
 const fixtures=[
  ['PCB设计实习生'],['嵌入式硬件实习'],['电子工程师实习'],['研发实习生','原理图 PCB'],
  ['行政实习生','负责登记硬件设备'],['硬件销售实习'],['电源研发实习'],['硬件工程师实习'],
@@ -197,7 +197,7 @@ run("confirmAppExit(false)")
 assert(run("dlg.open&&!!$('#confirmQuitBtn')"))
 run("dlg.close()")
 // Regression: Library category click relaxes conflicting onlyMatch, and 0/N empty state diagnoses exact filter blockers with one-click restore.
-run("db.kind='实习';db.role='硬件';onlyMatch=true;category='实习';db.jobs=[{title:'硬件工程师',note:'3-5年 社招',company:'筛选甲',city:'北京',education:'本科',state:'待确认',link:'https://www.zhipin.com/job_detail/f1.html'}];render(1)")
+run("db.broadMode=false;db.kind='实习';db.role='硬件';onlyMatch=true;category='实习';db.jobs=[{title:'硬件工程师',note:'3-5年 社招',company:'筛选甲',city:'北京',education:'本科',state:'待确认',link:'https://www.zhipin.com/job_detail/f1.html'}];render(1)")
 assert(run("$('#cards .emptyCard')&&$('#cards').textContent.includes('分类「实习」隐藏了 1 岗')&&$('#cards').textContent.includes('一键显示全部 1 岗')"))
 run("pickCategory('社招')")
 assert(run("!onlyMatch&&document.querySelectorAll('#cards article:not(.emptyCard)').length===1"))
@@ -243,7 +243,51 @@ run("zlWho='';delete db.zlAvatar;choosePlatform('boss',0)")
 assert.equal(run("$('#siteMsgLabel').textContent"),'BOSS 消息')
 assert.equal(run("$('#siteLoginLabel').textContent"),'BOSS 登录')
 assert.equal(run("$('#confirmAccBtn').hidden"),false)
-run("db.kind='不限';db.role='';db.jobs=[];who='';delete db.avatar;delete db.tone;delete db.sample;db.profile={identity:'',school:'',availability:'',skills:'',advantage:''};db.experiences=[];userTab='profile';suggestion=tone()")
+// Regression: High-recall broad mode (default ON) includes adjacent/擦边 roles, 社招/待核实 for intern seekers, downward-compatible degrees, blank city fallback, and profile skill hits.
+run("delete db.broadMode;db.jobs=[];db.role='嵌入式';db.city='杭州';db.degree='本科';db.kind='实习';db.exclude='销售, 培训';db.profile={skills:'STM32, Linux, PCB'};db.experiences=[];onlyMatch=true;filter='';category='全部';render(1)")
+assert.equal(run('isBroad()'),true)
+win.collect([
+ {title:'逆变器-dsp软件工程师-嵌入式开发',note:'社招 3-5年',company:'广招甲',city:'',education:'本科',link:'https://www.zhipin.com/job_detail/bm1.html'},
+ {title:'嵌入式单片机开发工程师',note:'技术开发',company:'广招乙',city:'',education:'大专',link:'https://www.zhipin.com/job_detail/bm2.html'},
+ {title:'生产自动化测试开发工程师',note:'社招 自动化测试',company:'广招丙',city:'杭州·滨江区',education:'学历不限',link:'https://www.zhipin.com/job_detail/bm3.html'},
+ {title:'FAE现场应用工程师',note:'硬件调试 客户技术支持',company:'广招丁',city:'杭州',education:'',link:'https://www.zhipin.com/job_detail/bm4.html'},
+ {title:'上位机软件开发',note:'负责Linux与串口通信',company:'广招戊',city:'',cityCode:'101210100',education:'本科',link:'https://www.zhipin.com/job_detail/bm5.html'},
+ {title:'嵌入式架构师',note:'社招',company:'广招己',city:'杭州',education:'硕士',link:'https://www.zhipin.com/job_detail/bm6.html'},
+ {title:'嵌入式销售代表',note:'销售',company:'广招庚',city:'杭州',education:'本科',link:'https://www.zhipin.com/job_detail/bm7.html'},
+ {title:'前端视觉美工',note:'海报设计',company:'广招辛',city:'杭州',education:'本科',link:'https://www.zhipin.com/job_detail/bm8.html'}
+])
+assert.equal(run("db.jobs[4].city"),'杭州')
+run("showJobs();selectBatch()")
+assert.deepStrictEqual(Array.from(run('[...chosen]')),[0,1,2,3,4])
+assert(!run("searchChoices('嵌入式','杭州','实习')[0].links[0].url.includes(encodeURIComponent('实习'))"))
+// Regression: Broad high-recall expansion works across ALL majors & industries (finance, civil, marketing, pharma, mechanical, design, unlisted niche fields).
+for(const [role,title,note] of [
+ ['会计学','税务专员','负责报税与成本核算'],
+ ['土木工程','资料员','负责施工图和工程资料整理'],
+ ['市场营销','小红书内容运营','活动策划与涨粉'],
+ ['药学','CRC临床协调员','药品临床试验质检'],
+ ['机械工程','模具设计工程师','使用SolidWorks与CAD'],
+ ['视觉传达','电商详情页美工','熟练使用PS与海报设计'],
+ ['测绘工程','外业测量员','全站仪现场测绘'],
+ ['精算学','保险精算助理','参与费率精算建模']
+]){
+ assert(run(`relevance(${JSON.stringify(role)},{title:${JSON.stringify(title)},note:${JSON.stringify(note)}}).rank<=3`),'broad cross-industry '+role+' -> '+title)
+}
+// Regression: Optional salary expectation defaults to unset (no filtering, omitted from profile) and filters accurately only when selected.
+run("db.salary='';db.role='';db.city='';db.degree='';db.kind='不限';onlyMatch=false;category='全部';filter='';db.jobs=[{title:'岗位A',company:'薪甲',city:'北京',pay:'10-15K·14薪',note:'',state:'待确认',link:'https://www.zhipin.com/job_detail/sal1.html'},{title:'岗位B',company:'薪乙',city:'北京',pay:'3-5K',note:'',state:'待确认',link:'https://www.zhipin.com/job_detail/sal2.html'},{title:'岗位C',company:'薪丙',city:'北京',pay:'180-220元/天',note:'',state:'待确认',link:'https://www.zhipin.com/job_detail/sal3.html'},{title:'岗位D',company:'薪丁',city:'北京',pay:'面议',note:'',state:'待确认',link:'https://www.zhipin.com/job_detail/sal4.html'}];render(1)")
+assert.equal(run("$('#salarySelect').value"),'')
+assert.equal(run("$('#salarySelect').options[0].textContent"),'不限（可选）')
+assert.equal(run("profileObject()['期望薪资']"),undefined)
+assert.equal(run("db.jobs.filter(visibleJob).length"),4)
+run("$('#salarySelect').value='8-12K';$('#salarySelect').onchange()")
+assert.equal(run("profileObject()['期望薪资']"),'8-12K')
+assert.equal(run("salaryMatch(db.jobs[0])&&!salaryMatch(db.jobs[1])&&!salaryMatch(db.jobs[2])&&salaryMatch(db.jobs[3])"),true)
+run("$('#salarySelect').value='150-200元/天';$('#salarySelect').onchange()")
+assert.equal(run("salaryMatch(db.jobs[2])&&!salaryMatch(db.jobs[0])"),true)
+run("$('#salarySelect').value='';$('#salarySelect').onchange()")
+assert.equal(run("profileObject()['期望薪资']"),undefined)
+assert.equal(run("db.jobs.filter(visibleJob).length"),4)
+run("db.salary='';db.kind='不限';db.role='';db.jobs=[];who='';delete db.avatar;delete db.tone;delete db.sample;delete db.broadMode;db.profile={identity:'',school:'',availability:'',skills:'',advantage:''};db.experiences=[];userTab='profile';suggestion=tone()")
 console.log('PASS smart search intent & unsent job re-selection')
 require('./platforms.test.cjs')({run,win,read,JSDOM})
 if(process.argv.includes('--bench')){

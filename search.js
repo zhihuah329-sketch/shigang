@@ -1,7 +1,14 @@
 // Public BOSS directory: https://www.zhipin.com/wapi/zpCommon/data/cityGroup.json
 const cityCodes=new Map([['全国',100010000],...Object.entries(CITY_DIRECTORY)])
+const codeToCity=new Map([...cityCodes.entries()].map(([name,code])=>[String(code),name]))
 const cityNames=new Map([...cityCodes.keys()].map(name=>[name.replace(/市$/,''),name]))
 const sortedCityKeys=[...cityNames.keys()].filter(k=>k&&k!=='全国'&&k.length>=2).sort((a,b)=>b.length-a.length)
+function cityByCode(code,source='boss'){
+ const s=String(code||'').trim()
+ if(!s)return ''
+ if(source==='zl')return zlCodeToCity.get(s)||''
+ return codeToCity.get(s)||''
+}
 function cityName(raw){
  const key=raw.trim().replace(/市$/,'')
  if(!key||key==='不限')return '全国'
@@ -17,8 +24,18 @@ function cityMatches(place,c){
  const parts=String(place||'').split(/[·\s,，\-/／]+/).map(s=>s.replace(/市$/,'')).filter(Boolean)
  return parts.includes(target)||(!cityCodes.has(c)&&String(place||'').includes(c))
 }
-function inCity(place){
- return cityChoices(db.city).some(c=>cityMatches(place,c))
+function inCity(place,j){
+ const targets=cityChoices(db.city)
+ if(targets.includes('全国'))return true
+ const p=String(place||'').trim()
+ if(p)return targets.some(c=>cityMatches(p,c))
+ if(j){
+  const hay=String((j.company||'')+' '+(j.note||''))
+  if(targets.some(c=>hay.includes(c.replace(/市$/,''))))return true
+  const otherCity=sortedCityKeys.find(k=>!targets.some(c=>c.replace(/市$/,'')===k)&&hay.includes(k))
+  if(otherCity)return false
+ }
+ return typeof isBroad==='function'&&isBroad()
 }
 function bossURL(q,kind,city=cityChoices(db.city)[0]){
  const code=cityCodes.get(cityName(city))
@@ -28,6 +45,7 @@ function bossURL(q,kind,city=cityChoices(db.city)[0]){
  return 'https://www.zhipin.com/web/geek/jobs?query='+encodeURIComponent(term)+'&city='+code
 }
 const zlCities=new Map(Object.entries(ZHAOPIN_CITIES))
+const zlCodeToCity=new Map([...zlCities.entries()].map(([name,code])=>[String(code),name]))
 function isZL(){return db.platform==='zl'}
 function platformName(){return isZL()?'智联招聘':'BOSS'}
 function needsCityChoice(city){return isZL()&&!zlCities.has(cityName(city))}
@@ -44,7 +62,8 @@ function searchURL(q,kind,city){
 function searchChoices(role,places,kind){
  const qs=[...new Set(String(role||'').split(/[,，、;；/／|\n]+/).map(x=>x.trim()).filter(Boolean))]
  if(!qs.length)qs.push('')
- return cityChoices(places).map(city=>({city,links:qs.map(q=>({url:searchURL(q,kind,city),label:q||'全部职位'}))}))
+ const effectiveKind=(typeof isBroad==='function'&&isBroad()&&kind==='实习')?'不限':kind
+ return cityChoices(places).map(city=>({city,links:qs.map(q=>({url:searchURL(q,effectiveKind,city),label:q||'全部职位'}))}))
 }
 function searchLinks(rows){
  return rows.map(({city,links})=>`<div class="row searchChoices"><b>${esc(city)}</b>${needsCityChoice(city)?'<small>先搜全国，请在智联选择城市</small>':''}${links[0].url?links.map(x=>`<a target="_blank" href="${esc(x.url)}" onclick="if(dlg.open)dlg.close()">${esc(x.label)} ↗</a>`).join(''):'<small>未识别城市，请填写所在城市全名，区县请在官网筛选。</small>'}</div>`).join('')
@@ -76,13 +95,13 @@ function expandQueryTerms(terms){
    if(p.base&&p.base.length>=2&&p.base!==p.key)push(p.base)
    for(const g of p.groups){
     const before=out.length
-    g.roles.slice(0,5).forEach(push)
+    g.roles.slice(0,10).forEach(push)
     if(out.length>before)expanded=true
    }
   }
   if(hitMajor)push(t)
  }
- return {terms:out.slice(0,10),expanded}
+ return {terms:out.slice(0,16),expanded}
 }
 function parseSearchIntent(raw,fallbackCity=db.city,fallbackKind=db.kind){
  let text=String(raw||'').trim()
@@ -164,29 +183,32 @@ function findBoss(useSaved=false){
  const parsed=parseSearchIntent(rawRole,rawCity,rawKind)
  const originals=parsed.phrases.length?parsed.phrases:(!parsed.expanded&&parsed.raw?[parsed.raw]:[''])
  const queries=[...new Set([...originals,...parsed.terms,...parsed.recommended])]
+ const effectiveKind=(typeof isBroad==='function'&&isBroad()&&parsed.kind==='实习')?'不限':parsed.kind
  if(!parsed.expanded&&parsed.cities.length===1&&queries.length===1){
-  const url=searchURL(queries[0],parsed.kind,parsed.cities[0])
+  const url=searchURL(queries[0],effectiveKind,parsed.cities[0])
   if(url&&!needsCityChoice(parsed.cities[0]))return window.open(url,'_blank')
  }
- const profileTerms=profileSearchTerms().filter(t=>!queries.some(q=>compactSearch(q)===compactSearch(t))).slice(0,6)
- const originalRows=parsed.cities.map(city=>({city,links:originals.map(q=>({url:searchURL(q,parsed.kind,city),label:q||'全部职位'}))}))
- const extras=queries.slice(originals.length,originals.length+8)
- const primaryRows=parsed.cities.map(city=>({city,links:extras.map(q=>({url:searchURL(q,parsed.kind,city),label:q||'全部职位'}))}))
- const profileRows=profileTerms.length?parsed.cities.slice(0,2).map(city=>({city,links:profileTerms.map(q=>({url:searchURL(q,parsed.kind,city),label:q}))})):[]
- const directUrl=parsed.raw?searchURL(parsed.raw,parsed.kind,parsed.cities[0]):''
+ const profileTerms=profileSearchTerms().filter(t=>!queries.some(q=>compactSearch(q)===compactSearch(t))).slice(0,8)
+ const originalRows=parsed.cities.map(city=>({city,links:originals.map(q=>({url:searchURL(q,effectiveKind,city),label:q||'全部职位'}))}))
+ const extras=queries.slice(originals.length,originals.length+12)
+ const primaryRows=parsed.cities.map(city=>({city,links:extras.map(q=>({url:searchURL(q,effectiveKind,city),label:q||'全部职位'}))}))
+ const internOnlyRows=(effectiveKind==='不限'&&parsed.kind==='实习')?parsed.cities.slice(0,2).map(city=>({city,links:originals.slice(0,4).map(q=>({url:searchURL(q,'实习',city),label:(q||'全部')+' 实习'}))})):[]
+ const profileRows=profileTerms.length?parsed.cities.slice(0,2).map(city=>({city,links:profileTerms.map(q=>({url:searchURL(q,effectiveKind,city),label:q}))})):[]
+ const directUrl=parsed.raw?searchURL(parsed.raw,effectiveKind,parsed.cities[0]):''
  modal(platformName()+' · 选择搜索词',`
-  <p class=muted style="margin:-4px 0 10px">点击词条打开官网。学历、排除词等条件同步后在本地筛选。</p>
+  <p class=muted style="margin:-4px 0 10px">${effectiveKind==='不限'&&parsed.kind==='实习'?'已开启海投高召回：默认不加“实习”后缀以搜出更多岗位（全职/社招也可询问是否收实习生）。':'点击词条打开官网。学历、排除词等条件同步后在本地筛选。'}</p>
   <div class=row style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
    <span class="ucPill ok">城市：${esc(parsed.cities.join(' / '))}</span>
-   <span class=ucPill>类型：${esc(parsed.kind)}</span>
+   <span class=ucPill>类型：${esc(parsed.kind)}${effectiveKind==='不限'&&parsed.kind==='实习'?'（海投含全职）':''}</span>
    ${parsed.excludes.length?`<span class=ucPill>排除：${esc(parsed.excludes.join('、'))}</span>`:''}
    <button type=button id=syncIntent style="padding:4px 10px;font-size:12px">同步到求职意向</button>
    <button type=button id=aiExpandSearch class=on style="padding:4px 12px;font-size:12px">AI 按个人经历推荐词</button>
   </div>
   <div id=smartSearchBody>
-   <b style="font-size:13px;color:var(--ink)">按输入的岗位搜索</b>
+   <b style="font-size:13px;color:var(--ink)">高召回核心搜索（不限“实习”后缀）</b>
    ${searchLinks(originalRows)}
-   ${extras.length?'<b>相关岗位词</b>'+searchLinks(primaryRows):''}
+   ${extras.length?'<b>擦边 / 相关岗位扩词</b>'+searchLinks(primaryRows):''}
+   ${internOnlyRows.length?`<b style="display:block;margin-top:10px;font-size:13px;color:var(--ink)">仅搜明确标注「实习」的岗位</b>${searchLinks(internOnlyRows)}`:''}
    ${profileRows.length?`<b style="display:block;margin-top:12px;font-size:13px;color:var(--ink)">结合你用户中心技能/经历的延伸词</b>${searchLinks(profileRows)}`:''}
   </div>
   <div id=aiSearchOut style="margin-top:10px"></div>
@@ -241,11 +263,12 @@ function rolePlan(role){
    if(length>longest){groups.length=0;longest=length}
    groups.push(group)
   }
-  // Also match unfamiliar specialties by informative shared character pairs.
+  // Also match unfamiliar specialties by informative shared character pairs (works for any 3+ char specialty too).
   const pairs=new Set()
-  if(base.length>=4)for(let i=0;i<base.length-1;i++){
+  const stopPair=/^(技术|工程|设计|管理|开发|研究|应用|专业|助理|实习|岗位|方向|运营|业务|服务|工作|生产|相关|研发|系统|综合|行业|领域|人员|专员|经理|主管|顾问|支持|维护|实施|分析|测试|策划|推广)$/
+  if(base.length>=3)for(let i=0;i<base.length-1;i++){
    const part=base.slice(i,i+2)
-   if(/^[\u3400-\u9fff]{2}$/.test(part)&&!/^(技术|工程|设计|管理|开发|研究|应用|专业|助理|实习|岗位|方向|运营|业务|服务|工作|生产|相关|研发)$/.test(part))pairs.add(part)
+   if(/^[\u3400-\u9fff]{2}$/.test(part)&&!stopPair.test(part))pairs.add(part)
   }
   return {key,base,groups,pairs:[...pairs]}
  })
@@ -260,10 +283,10 @@ function relatedSearchLinks(){
   seen.add(compactSearch(term));extras.push(term)
  }
  for(const p of plan)add(p.base)
- for(const p of plan)for(const group of p.groups)group.roles.slice(0,6).forEach(add)
+ for(const p of plan)for(const group of p.groups)group.roles.slice(0,10).forEach(add)
  for(const t of profileSearchTerms())add(t)
  if(!extras.length)return ''
- return '<details><summary style="cursor:pointer">扩展搜索 · 更多相关与画像推荐职位</summary>'+searchLinks(searchChoices(extras.slice(0,12).join(','),db.city,db.kind))+'</details>'
+ return '<details><summary style="cursor:pointer">扩展搜索 · 更多擦边相关与画像推荐职位</summary>'+searchLinks(searchChoices(extras.slice(0,16).join(','),db.city,db.kind))+'</details>'
 }
 function relevance(role,j){
  const plan=rolePlan(role)
@@ -299,7 +322,26 @@ function relevance(role,j){
    const shared=pairs.filter(t=>name.includes(t))
    if(shared.length>=2&&!review)offer(2,'核心词 · '+shared.slice(0,2).join(' / '))
    else if(shared.length&&(pairs.some(t=>description.includes(t))||shared[0]===base.slice(0,2)))offer(3,'部分匹配 · '+shared[0])
+   else if(typeof isBroad==='function'&&isBroad()){
+    const descHit=pairs.find(t=>description.includes(t))
+    if(descHit&&!review)offer(3,'擦边命中 · '+descHit)
+   }
   }
+  if(typeof isBroad==='function'&&isBroad()){
+   const majorTargets=[]
+   if(typeof majorMaps!=='undefined'){
+    for(const [keys,targets] of majorMaps){
+     if(keys.split(' ').some(m=>includesTerm(key,m.toLowerCase()))||targets.some(t=>includesTerm(key,t.toLowerCase())))majorTargets.push(...targets)
+    }
+   }
+   const mHit=majorTargets.find(t=>includesTerm(rawName,t.toLowerCase())||includesTerm(rawDesc,t.toLowerCase()))
+   if(mHit)offer(review?3:2,'擦边相关 · '+mHit)
+  }
+ }
+ if(best.rank===9&&typeof isBroad==='function'&&isBroad()&&typeof profileSkillHits==='function'){
+  const pHits=profileSkillHits(j)
+  const review=indirect.test(name)&&!plan.some(p=>indirect.test(p.key))
+  if(pHits.length&&!review)offer(2,'画像技能 · '+pHits.slice(0,2).join(' / '))
  }
  return best
 }
@@ -319,6 +361,6 @@ function textSearch(j,query){
   if(cityCodes.has(city))return cityMatches(j.city,city)
   if(includesTerm(rawText,t)||relevance(t,j).rank<9)return true
   const {terms}=expandQueryTerms([t])
-  return terms.some(x=>x!==t&&relevance(x,j).rank<=2)
+  return terms.some(x=>x!==t&&relevance(x,j).rank<=(typeof isBroad==='function'&&isBroad()?3:2))
  }))
 }

@@ -21,13 +21,14 @@
    const title=(val('.jobinfo__name,.job-name,.jobName')||text(a)||a.title).split('\n')[0].trim()
    const company=(val('.companyinfo__name,.company-name,.companyName')||val(firms)).split('\n')[0].trim()
    if(!company||!title)continue
-   const tags=[...card.querySelectorAll('.jobinfo__other-info-item,.job-area,.job-education,.jobinfo__tag,.jobinfo__other-info span')].map(text).filter(Boolean)
-   const city=val('.job-area,.jobinfo__other-info-item span,.job-location')||tags[0]||''
+   const tags=[...card.querySelectorAll('.jobinfo__other-info-item,.job-area,.job-education,.jobinfo__tag,.jobinfo__other-info span,.iteminfo__line2__jobdesc__demand span')].map(text).filter(Boolean)
+   const city=val('.job-area,.jobinfo__other-info-item span,.job-location,.iteminfo__line2__jobdesc__demand span')||tags[0]||''
+   const zlCityCode=(location.pathname.match(/\/jl(\d+)/)||[])[1]||''
    const education=tags.find(s=>/^(?:学历不限|(?:博士|硕士|本科|大专|专科|中专|中技|高中|初中)(?:及?以上)?)$/.test(s))||''
    const pay=val('.jobinfo__salary,.salary,.job-salary')
    const note=text(card).replace(/\s+/g,' ').slice(0,600)
    seen.add(link)
-   rows.push({title,company,city,education,pay,note,link})
+   rows.push({title,company,city,cityCode:zlCityCode,education,pay,note,link})
   }
   return rows.length?rows:{hint:'智联未读到完整职位。请完成官网验证、打开搜索列表，或在岗位库手动添加。'}
  }
@@ -48,7 +49,8 @@
    .map(x=>x.innerText.trim().split(/[·丨|\n]/)[0].trim().replace(/\s+(?:刚刚活跃|在线|今日活跃|招聘者|HR|人事).*$/i,''))
    .filter(v=>v!==company&&/^(?:[\u3400-\u9fff]{1,5}(?:女士|先生|经理|老师|总监|主管)|[\u3400-\u9fff]{2,4}|[a-zA-Z][a-zA-Z .-]{1,28})$/.test(v)&&!/(?:人事|招聘|HR|公司|活跃|在线|总监$|负责人)/i.test(v)))]
   const cardRecruiter=names.length===1?names[0]:''
-  const city=val('.job-area,.job-location,.job-area-wrapper,.job-info .area')||lines.find(s=>/^[\u3400-\u9fff]{2,6}(?:市|区|县)?·[\u3400-\u9fff]{2,8}$/.test(s)&&!/(?:招聘|经理|总监|主管|HR|女士|先生|轮|上市|融资|\d+人|\d+天|\d+月|以上|以内)/.test(s))||''
+  const bossCityCode=new URLSearchParams(location.search).get('city')||''
+  const city=val('.company-location,.job-area,.job-location,.job-area-wrapper,.job-info .area,.job-card-footer .location')||lines.find(s=>/^[\u3400-\u9fff]{2,6}(?:市|区|县)?[·\-\s][\u3400-\u9fff]{2,8}(?:[·\-\s][\u3400-\u9fff]{2,8})?$/.test(s)&&!/(?:招聘|经理|总监|主管|HR|女士|先生|轮|上市|融资|\d+人|\d+天|\d+月|以上|以内|经验|本科|大专|硕士|博士|不限|刚刚|活跃|在线|发布|沟通)/.test(s))||''
   const title=val('.job-name,.job-title .name')||a.innerText.trim().split('\n')[0]
   const qualifications=[...p.querySelectorAll('.job-degree,.job-education,.education,.degree,.job-info .tag-list li,.job-info .tag-list span,.job-info li,.job-card-body .tag-list li,.job-card-footer .tag-list li,.tag-list li,.job-labels span,.job-limit span')]
    .filter(x=>x.getClientRects().length&&!x.closest('.company-info,.company-tag-list,.job-name,.job-title,a'))
@@ -58,7 +60,7 @@
   const cardContacted=[...p.querySelectorAll('button,a,.btn,.chat-status,.job-status,.start-chat-btn')].some(el=>el.getClientRects().length&&/^(?:继续沟通|已沟通)$/.test((el.innerText||'').trim()))
   if(title&&company){
    seen.add(a.pathname)
-   rows.push({title,city,company,education,cardRecruiter,cardContacted,link:a.origin+a.pathname,note:lines.join(' ').slice(0,600),pay:val('.salary')||lines.find(s=>/元\/天|\dK/i.test(s))||''})
+   rows.push({title,city,cityCode:bossCityCode,company,education,cardRecruiter,cardContacted,link:a.origin+a.pathname,note:lines.join(' ').slice(0,600),pay:val('.salary')||lines.find(s=>/元\/天|\dK/i.test(s))||''})
   }
  }
  return rows.length?rows:{hint:document.querySelector('a[href*="/job_detail/"]')?'找到职位链接，但未读到完整卡片。请检查页面显示后点「收录当前列表」。':'当前页未读到职位链接，请检查页面是否加载完成或需要登录验证。'}

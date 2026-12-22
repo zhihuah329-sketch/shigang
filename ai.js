@@ -78,6 +78,7 @@ function profileObject(){
  if(p.availability?.trim())out['到岗时间']=p.availability.trim()
  if(p.skills?.trim())out['核心技能']=p.skills.trim()
  if(p.advantage?.trim())out['个人亮点']=p.advantage.trim()
+ if(db.salary?.trim())out['期望薪资']=db.salary.trim()
  return out
 }
 function syncIntroFromExperiences(resetDrafts=true){

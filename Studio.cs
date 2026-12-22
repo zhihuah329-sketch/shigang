@@ -8,8 +8,8 @@ using Microsoft.Web.WebView2.WinForms;
 using System.Drawing;
 using System.Net.Http;
 using System.Text;
-[assembly:System.Reflection.AssemblyVersion("1.5.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.5.1.0")]
+[assembly:System.Reflection.AssemblyVersion("1.5.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.5.2.0")]
 partial class Studio:Form {
  static bool check,resumeCheck;
  static string Version {get{return typeof(Studio).Assembly.GetName().Version.ToString(3);}}
